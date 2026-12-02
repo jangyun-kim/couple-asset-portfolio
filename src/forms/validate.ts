@@ -1,4 +1,5 @@
 import { normalizeTicker } from '../data/google/schema'
+import { cleanTickerInput } from '../data/tickers'
 import { monthNumber, monthNumberOfDate } from '../domain/events'
 import { parseAmount } from '../domain/format'
 import {
@@ -49,8 +50,42 @@ const MAN = 10_000
 
 const MARKET_KIND: Record<Market, string> = { KOSPI: '코스피', KOSDAQ: '코스닥', OVERSEAS: '해외' }
 
+export const kindOfMarket = (market: Market): string => MARKET_KIND[market]
+
 export const marketOf = (kind: string): Market | undefined =>
   (Object.keys(MARKET_KIND) as Market[]).find((market) => MARKET_KIND[market] === kind)
+
+export type Currency = 'KRW' | 'USD'
+
+export const currencyOf = (kind: string): Currency => (marketOf(kind) === 'OVERSEAS' ? 'USD' : 'KRW')
+
+type Prices = Pick<AssetDraft, 'avgPrice' | 'manualPrice'>
+
+/** 입력 창의 값과, 가격 칸이 어느 통화인지 */
+export interface PricedDraft {
+  draft: AssetDraft
+  /** draft의 가격 칸의 통화 */
+  currency: Currency
+  /** 다른 통화로 적어 둔 가격 */
+  shelf: Prices
+}
+
+export const priced = (draft: AssetDraft): PricedDraft => ({
+  draft,
+  currency: draft.category === 'stock' ? currencyOf(draft.kind) : 'KRW',
+  shelf: { avgPrice: '', manualPrice: '' },
+})
+
+/**
+ * 값을 next로 바꾼다. 주식의 통화가 바뀌면 원을 달러로(또는 거꾸로) 읽지 않게 가격 칸을 그 통화로 적었던 값으로
+ * 바꾸고(처음이면 빈 칸), 지금 값은 되돌아올 때를 위해 둔다.
+ */
+export function repriced(state: PricedDraft, next: AssetDraft): PricedDraft {
+  const currency = next.category === 'stock' ? currencyOf(next.kind) : state.currency
+  if (currency === state.currency) return { ...state, draft: next }
+  const { avgPrice, manualPrice } = next
+  return { draft: { ...next, ...state.shelf }, currency, shelf: { avgPrice, manualPrice } }
+}
 
 export function emptyDraft(id: string, category: FormKind, ownerId: string, market?: Market): AssetDraft {
   return {
@@ -144,7 +179,7 @@ export function validateAsset(draft: AssetDraft): Validation {
   if (draft.category === 'stock') {
     const market = marketOf(draft.kind)
     if (!market) errors.kind = '구분을 골라 주세요'
-    const ticker = market ? normalizeTicker(market, draft.ticker) : null
+    const ticker = market ? normalizeTicker(market, cleanTickerInput(draft.ticker).ticker) : null
     if (!draft.ticker.trim()) errors.ticker = market === 'OVERSEAS' ? '티커를 입력해 주세요' : '종목코드를 입력해 주세요'
     else if (ticker === null) errors.ticker = market === 'OVERSEAS' ? '티커를 확인해 주세요' : '종목코드 6자리를 확인해 주세요'
     const quantity = read('quantity', 1, true)

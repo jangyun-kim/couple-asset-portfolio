@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { cleanTickerInput, findTicker, type TickerEntry } from '../data/tickers'
 import { KINDS } from '../domain/types'
 import { displayName } from '../domain/valuation'
 import { META, type Kind } from '../screens/meta'
@@ -7,7 +8,17 @@ import { Dropdown } from '../ui/Dropdown'
 import { Field, type FieldProps } from '../ui/Field'
 import { Sheet } from '../ui/Sheet'
 import { useToast } from '../ui/Toast'
-import { marketOf, validateAsset, type AssetDraft, type DraftErrors, type FormKind } from './validate'
+import { QuoteCheck, TickerSearch } from './TickerSearch'
+import {
+  kindOfMarket,
+  marketOf,
+  priced,
+  repriced,
+  validateAsset,
+  type AssetDraft,
+  type DraftErrors,
+  type FormKind,
+} from './validate'
 
 const KIND_OPTIONS = (Object.keys(META) as Kind[]).map((kind) => [kind, META[kind].label] as const)
 
@@ -20,21 +31,40 @@ export type AssetFormProps = {
   onClose(): void
 }
 
+/** 코드를 바꾸면 이전 코드의 목록 이름으로 채워진 종목명은 비운다. */
+function withTicker(d: AssetDraft, raw: string): AssetDraft {
+  const { ticker, market } = cleanTickerInput(raw)
+  const before = marketOf(d.kind)
+  const filled = before !== undefined && d.name !== '' && findTicker(before, d.ticker)?.name === d.name
+  // 접두어가 없으면 입력한 그대로 둔다.
+  const next = market ? { ticker, kind: kindOfMarket(market) } : { ticker: raw }
+  return { ...d, ...next, name: filled && ticker !== d.ticker.trim().toUpperCase() ? '' : d.name }
+}
+
 export function AssetForm({ initial, editing, onClose }: AssetFormProps) {
-  const { data, mutate, remove, status, nav, go } = useStore()
+  const { data, mutate, remove, status, nav, go, lookupQuote } = useStore()
   const toast = useToast()
-  const [draft, setDraft] = useState(initial)
+  const [state, setState] = useState(() => priced(initial))
+  const { draft } = state
+  /** 주식의 통화가 바뀌면 가격 칸도 함께 바뀐다. */
+  const change = (next: (d: AssetDraft) => AssetDraft) => setState((s) => repriced(s, next(s.draft)))
   const [errors, setErrors] = useState<DraftErrors>({})
   const { category } = draft
   const stock = category === 'stock'
   const loan = category === 'loan'
-  const overseas = marketOf(draft.kind) === 'OVERSEAS'
+  const market = marketOf(draft.kind)
+  const overseas = market === 'OVERSEAS'
   const currency = overseas ? '$' : '원'
   const dirty = (Object.keys(initial) as (keyof AssetDraft)[]).some((key) => draft[key] !== initial[key])
 
   const set = (key: keyof AssetDraft) => (value: string) => {
-    setDraft((d) => ({ ...d, [key]: value }))
+    change((d) => (key === 'ticker' ? withTicker(d, value) : { ...d, [key]: value }))
     setErrors(({ [key]: _, ...rest }) => rest)
+  }
+
+  const pickTicker = ({ market, ticker, name }: TickerEntry) => {
+    change((d) => ({ ...d, kind: kindOfMarket(market), ticker, name }))
+    setErrors({})
   }
 
   /** 종류가 바뀌면 그 종류에만 있는 값은 비운다. 처음 종류로 돌아오면 처음 값을 되살린다. */
@@ -46,7 +76,7 @@ export function AssetForm({ initial, editing, onClose }: AssetFormProps) {
       next === initial.category
         ? { kind, principal, rate, maturity, assetId }
         : { kind: KINDS[next][0]!, principal: '', rate: '', maturity: '', assetId: '' }
-    setDraft((d) => ({ ...d, ...own, category: next }))
+    change((d) => ({ ...d, ...own, category: next }))
     setErrors({})
   }
 
@@ -95,6 +125,7 @@ export function AssetForm({ initial, editing, onClose }: AssetFormProps) {
       <div className="list">
         {!editing && <Dropdown label="종류" value={category} options={KIND_OPTIONS} onChange={changeCategory} />}
         <Dropdown label="구분" value={draft.kind} options={kinds} onChange={set('kind')} />
+        {stock && <TickerSearch onPick={pickTicker} />}
         {field('name', stock ? '종목명(선택)' : '이름')}
         <Dropdown label="명의" value={draft.ownerId} options={owners} onChange={set('ownerId')} />
         {stock ? (
@@ -131,7 +162,19 @@ export function AssetForm({ initial, editing, onClose }: AssetFormProps) {
         {field('memo', '메모(선택)')}
       </div>
       {(errors.ownerId || errors.kind) && <p className="mu up">{errors.ownerId ?? errors.kind}</p>}
-      {stock && <p className="mu hint">현재가는 자동으로 조회합니다. 직접 입력한 현재가는 조회되지 않을 때만 씁니다.</p>}
+      {stock && (
+        <>
+          {lookupQuote && market && (draft.ticker !== initial.ticker || draft.kind !== initial.kind) && (
+            <QuoteCheck market={market} ticker={draft.ticker} lookup={lookupQuote} />
+          )}
+          <p className="mu hint">현재가는 자동으로 조회합니다. 직접 입력한 현재가는 조회되지 않을 때만 씁니다.</p>
+          <p className="mu hint">
+            검색에 없는 종목은 증권사 앱이나 포털에서 종목 이름을 찾으면 보이는 6자리 코드(해외는 AAPL 같은 영문 티커)를 입력해
+            주세요.
+          </p>
+          <p className="mu hint">시세 없음은 자동 조회가 안 된다는 뜻이에요. 코드와 구분이 맞다면 현재가를 직접 입력해 주세요.</p>
+        </>
+      )}
       {category === 'cash' && <p className="mu hint">외화는 원화로 환산해 입력해 주세요.</p>}
       {editing && (
         <button

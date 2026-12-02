@@ -14,8 +14,11 @@
  *   quotes     assetId, price, name
  *              2행은 환율: A2 = '$fx', B2 = 원/달러 환율 식. 3행부터 주식 한 종목에 한 행.
  *
+ * 이 밖에 저장하기 전 시세를 확인하는 숨긴 탭 app_lookup이 있다(처음 조회할 때 앱이 만든다). A1:C1에 가격 식,
+ * 종목명 식, 'q:종목'을 USER_ENTERED로 잠깐 쓰고 지운다. TABS에 없으므로 데이터로 읽지 않는다.
+ *
  * 금액은 원(해외 주식의 avgPrice·manualPrice·시세는 달러), 날짜는 YYYY-MM-DD 문자열이다.
- * quotes 탭의 식만 USER_ENTERED로 쓰고 나머지는 모두 RAW로 쓴다. 시트에 값을 직접 쓰는 쪽(Apps Script)은
+ * quotes 탭과 app_lookup 탭의 식만 USER_ENTERED로 쓰고 나머지는 모두 RAW로 쓴다. 시트에 값을 직접 쓰는 쪽(Apps Script)은
  * 날짜·월·종목코드 칸이 날짜나 숫자로 바뀌지 않게 일반 텍스트로 써야 한다.
  * 줄어든 행은 빈 값으로 덮으므로 읽을 때 빈 행은 건너뛴다.
  *
@@ -78,15 +81,38 @@ export function normalizeTicker(market: Market, ticker: string): string | null {
 /** USER_ENTERED로 써도 수식·숫자·날짜로 바뀌지 않는 id */
 const isPlainId = (id: string) => /^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(id) && /[A-Za-z]/.test(id) && Number.isNaN(Number(id))
 
+/** `[가격 식, 종목명 식]`과 조회 기호. 종목코드가 안전하지 않으면 null. */
+function quoteFormulas(market: Market, ticker: string): { symbol: string; formulas: [string, string] } | null {
+  const code = normalizeTicker(market, ticker)
+  if (code === null) return null
+  const symbol = `${{ KOSPI: 'KRX:', KOSDAQ: 'KOSDAQ:', OVERSEAS: '' }[market]}${code}`
+  const formula = (attribute: string) => `=IFERROR(GOOGLEFINANCE("${symbol}","${attribute}"),"")`
+  return { symbol, formulas: [formula('price'), formula('name')] }
+}
+
+/** 시세를 미리 확인할 때 쓰는 탭. 데이터 탭(TABS)이 아니다. */
+export const LOOKUP_TAB = 'app_lookup'
+
+/**
+ * 확인 탭 A1:C1에 USER_ENTERED로 쓸 행. 셋째 칸은 어느 종목의 식인지 알리는 글이다.
+ * 종목코드가 안전하지 않으면 null.
+ */
+export function lookupRow(market: Market, ticker: string): [string, string, string] | null {
+  const quote = quoteFormulas(market, ticker)
+  return quote && [...quote.formulas, `q:${quote.symbol}`]
+}
+
+/** 확인 탭에서 계산값으로 읽은 행. 계산 전이거나 조회되지 않은 값은 null. */
+export function readLookup(row: unknown[]): { price: number | null; name: string | null } {
+  return { price: price(row[0]) ?? null, name: quoteName(row[1]) ?? null }
+}
+
 /** quotes 탭의 종목 행 `[assetId, 가격 식, 종목명 식]`. USER_ENTERED로 쓰므로 종목코드나 id가 안전하지 않은 종목은 뺀다. */
 export function quoteRows(assets: Asset[]): string[][] {
   return assets.flatMap((a) => {
     if (a.category !== 'stock' || !isPlainId(a.id)) return []
-    const ticker = normalizeTicker(a.market, a.ticker)
-    if (ticker === null) return []
-    const prefix = { KOSPI: 'KRX:', KOSDAQ: 'KOSDAQ:', OVERSEAS: '' }[a.market]
-    const formula = (attribute: string) => `=IFERROR(GOOGLEFINANCE("${prefix}${ticker}","${attribute}"),"")`
-    return [[a.id, formula('price'), formula('name')]]
+    const quote = quoteFormulas(a.market, a.ticker)
+    return quote ? [[a.id, ...quote.formulas]] : []
   })
 }
 

@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { AuthRequiredError, type Repository } from '../data/repository'
 import { formatWon, localToday } from '../domain/format'
 import type { MetricId } from '../domain/metrics'
@@ -43,6 +43,8 @@ export interface Store {
   refresh(): Promise<void>
   /** 앞선 저장이 끝난 뒤 실행한다. 실패하면 reject한다. 알림은 부른 쪽에서 한다. */
   mutate(m: Mutation): Promise<void>
+  /** 저장 전에 종목의 현재가와 이름을 확인한다. 보기 전용이거나 조회할 수 없는 저장소면 없다. */
+  lookupQuote: Repository['lookupQuote']
   /** 삭제하고 실행 취소 토스트를 띄운다. 실패도 토스트로 알리며 reject하지 않는다. */
   remove(target: DeleteTarget, id: string): Promise<void>
   nav: Route
@@ -173,6 +175,8 @@ export function StoreProvider({ repository, today, children }: StoreProviderProp
     [repository, enqueue, commit],
   )
 
+  const lookupQuote = useMemo(() => repository.lookupQuote?.bind(repository), [repository])
+
   const remove = useCallback(
     async (target: DeleteTarget, id: string) => {
       try {
@@ -257,6 +261,7 @@ export function StoreProvider({ repository, today, children }: StoreProviderProp
     needsAuth,
     refresh,
     mutate,
+    lookupQuote: role === 'editor' ? lookupQuote : undefined,
     remove,
     nav: stack[stack.length - 1]!,
     tab: stack[0]!.name as TabId,

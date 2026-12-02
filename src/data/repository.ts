@@ -1,11 +1,21 @@
 import { RuleError, type Mutation } from '../domain/mutations'
-import type { Portfolio } from '../domain/types'
+import type { Market, Portfolio } from '../domain/types'
 
 export interface Repository {
   role(): Promise<'editor' | 'viewer'>
   load(): Promise<Portfolio>
   /** 변경을 저장하고 저장 후의 전체 데이터를 돌려준다. */
   apply(m: Mutation): Promise<Portfolio>
+  /**
+   * 저장하기 전에 종목을 확인할 수 있게 현재가(국내 원, 해외 달러)와 종목명을 조회한다.
+   * 알 수 없는 값은 null이며 reject하지 않는다. 보기 전용 계정에서는 조회하지 않는다.
+   */
+  lookupQuote?(market: Market, ticker: string): Promise<QuoteLookup>
+}
+
+export interface QuoteLookup {
+  price: number | null
+  name: string | null
 }
 
 /** 로그인이 없거나 만료됐다. */

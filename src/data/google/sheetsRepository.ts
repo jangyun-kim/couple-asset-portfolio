@@ -5,14 +5,16 @@
  * 사용자 데이터는 RAW 요청 하나로 먼저 쓰고, quotes 탭의 식은 그 뒤에 USER_ENTERED 요청으로 쓴다.
  * 식 쓰기만 실패하면 데이터는 저장된 것이므로 성공으로 보고, 다음 apply가 식을 다시 만든다.
  * 그동안 종목과 맞지 않는 식의 시세는 버린다.
+ *
+ * lookupQuote는 데이터 탭을 건드리지 않고 숨긴 확인 탭(schema의 LOOKUP_TAB)에만 식을 잠깐 썼다가 지운다.
  */
 import { applyMutation, type Mutation } from '../../domain/mutations'
-import type { Portfolio } from '../../domain/types'
+import type { Market, Portfolio } from '../../domain/types'
 import { cache } from '../cache'
-import { PermissionError, SheetDataError, type Repository } from '../repository'
+import { PermissionError, SheetDataError, type QuoteLookup, type Repository } from '../repository'
 import { createGoogleApi, type Rows } from './api'
 import type { TokenProvider } from './auth'
-import { findSheetIssues, fromRows, quoteRows, TABS, toRows, type SheetIssue, type Tab } from './schema'
+import { findSheetIssues, fromRows, lookupRow, quoteRows, readLookup, TABS, toRows, type SheetIssue, type Tab } from './schema'
 
 /** 앱이 RAW로 쓰는 탭 */
 const DATA_TABS = TABS.filter((tab) => tab !== 'snapshots' && tab !== 'quotes')
@@ -87,9 +89,28 @@ function assertSurvivesReload(next: Portfolio, rows: ReturnType<typeof toRows>, 
   }
 }
 
-export function createSheetsRepository(sheetId: string, tokens: TokenProvider, fetchFn: typeof fetch = fetch): Repository {
+/** 시세 식이 계산되기를 기다리며 다시 읽기 전에 쉬는 시간(ms) */
+const LOOKUP_DELAYS = [500, 1000, 1500]
+
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
+
+/** 비었거나 지우지 못하고 남은 시세 식. 그 밖의 내용이 있는 칸에는 쓰지 않는다. */
+const isReusable = (row: unknown[]) =>
+  row.every((cell) => {
+    const value = String(cell ?? '')
+    return value === '' || value.startsWith('=IFERROR(GOOGLEFINANCE(') || value.startsWith('q:')
+  })
+
+export function createSheetsRepository(
+  sheetId: string,
+  tokens: TokenProvider,
+  fetchFn: typeof fetch = fetch,
+  wait: (ms: number) => Promise<void> = sleep,
+): Repository {
   const api = createGoogleApi(sheetId, tokens, fetchFn)
   let queue: Promise<unknown> = Promise.resolve()
+  /** 끝나지 않은 작업의 수 */
+  let waiting = 0
 
   async function read() {
     const [rows, formulas] = await Promise.all([api.readValues(), api.readFormulas(FORMULA_TABS)])
@@ -137,9 +158,38 @@ export function createSheetsRepository(sheetId: string, tokens: TokenProvider, f
 
   /** 읽고 쓰는 사이에 다른 저장이 끼거나 앞선 불러오기가 캐시를 되돌리지 않게 하나씩 실행한다. */
   function inOrder<T>(task: () => Promise<T>): Promise<T> {
-    const result = queue.then(task)
+    waiting += 1
+    const result = queue.then(task).finally(() => (waiting -= 1))
     queue = result.catch(() => {})
     return result
+  }
+
+  async function lookup(market: Market, ticker: string): Promise<QuoteLookup> {
+    const nothing: QuoteLookup = { price: null, name: null }
+    const row = lookupRow(market, ticker)
+    if (!row || (await role()) !== 'editor') return nothing
+    let held = await api.readScratch('FORMULA')
+    if (held === null) {
+      await api.addScratch()
+      held = []
+    }
+    if (!isReusable(held)) return nothing
+    try {
+      await api.writeScratch('USER_ENTERED', row)
+      let found = nothing
+      for (let attempt = 0; ; attempt += 1) {
+        const values = (await api.readScratch('UNFORMATTED_VALUE')) ?? []
+        // 다른 기기가 그사이 다른 종목을 썼으면 그 값은 쓰지 않는다.
+        if (values[2] !== row[2]) return nothing
+        found = readLookup(values)
+        const delay = LOOKUP_DELAYS[attempt]
+        // 저장이나 불러오기가 기다리면 더 붙잡지 않는다.
+        if ((found.price !== null && found.name !== null) || delay === undefined || waiting > 1) return found
+        await wait(delay)
+      }
+    } finally {
+      await api.writeScratch('RAW', ['', '', '']).catch(() => {})
+    }
   }
 
   return {
@@ -151,5 +201,6 @@ export function createSheetsRepository(sheetId: string, tokens: TokenProvider, f
         return data
       }),
     apply: (m) => inOrder(() => save(m)),
+    lookupQuote: (market, ticker) => inOrder(() => lookup(market, ticker)).catch(() => ({ price: null, name: null })),
   }
 }

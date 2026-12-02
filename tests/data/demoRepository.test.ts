@@ -80,3 +80,18 @@ describe('demo repository', () => {
     expect(new AuthRequiredError().name).toBe('AuthRequiredError')
   })
 })
+
+describe('demo quote lookup', () => {
+  const repo = createDemoRepository(DEMO, TODAY)
+
+  it('answers from the demo quotes', async () => {
+    expect(await repo.lookupQuote!('KOSPI', '005930')).toEqual({ price: 75_000, name: '삼성전자' })
+    expect(await repo.lookupQuote!('OVERSEAS', 'aapl')).toEqual({ price: 250, name: 'Apple Inc' })
+  })
+
+  it('knows the names in the built in list and nothing else', async () => {
+    expect(await repo.lookupQuote!('KOSPI', '000660')).toEqual({ price: null, name: 'SK하이닉스' })
+    expect(await repo.lookupQuote!('KOSPI', '999999')).toEqual({ price: null, name: null })
+    expect(await repo.lookupQuote!('KOSDAQ', '005930')).toEqual({ price: null, name: null })
+  })
+})

@@ -1,7 +1,7 @@
 /** 저장소가 쓰는 Sheets·Drive 요청. 실패는 화면에 보여줄 수 있는 오류로 바꾼다. 응답 원문과 토큰은 오류에 담지 않는다. */
 import { AuthRequiredError, PermissionError, RequestError, SheetAccessError, SheetDataError } from '../repository'
 import type { TokenProvider } from './auth'
-import { TABS, type Tab } from './schema'
+import { LOOKUP_TAB, TABS, type Tab } from './schema'
 
 const SHEETS = 'https://sheets.googleapis.com/v4/spreadsheets'
 const DRIVE = 'https://www.googleapis.com/drive/v3/files'
@@ -54,8 +54,8 @@ export function createGoogleApi(sheetId: string, tokens: TokenProvider, fetchFn:
     }
   }
 
-  /** 탭 순서대로의 행. 응답이 요청한 탭을 모두 담지 않으면 빈 시트로 여기지 않고 실패한다. */
-  async function read<T extends Tab>(tabs: readonly T[], render: 'UNFORMATTED_VALUE' | 'FORMULA'): Promise<Record<T, Rows>> {
+  /** 요청한 범위(탭) 순서대로의 행. 응답이 요청한 범위를 모두 담지 않으면 빈 시트로 여기지 않고 실패한다. */
+  async function read<T extends string>(tabs: readonly T[], render: 'UNFORMATTED_VALUE' | 'FORMULA'): Promise<Record<T, Rows>> {
     const query = new URLSearchParams([
       ...tabs.map((tab) => ['ranges', tab]),
       ['valueRenderOption', render],
@@ -68,6 +68,12 @@ export function createGoogleApi(sheetId: string, tokens: TokenProvider, fetchFn:
     return Object.fromEntries(tabs.map((tab, i) => [tab, rows[i]])) as Record<T, Rows>
   }
 
+  const write = async (input: 'RAW' | 'USER_ENTERED', data: { range: string; values: Rows }[]) => {
+    await send(`${SHEETS}/${id}/values:batchUpdate`, 'write', { valueInputOption: input, data })
+  }
+
+  const SCRATCH = `${LOOKUP_TAB}!A1:C1`
+
   return {
     readValues: () => read(TABS, 'UNFORMATTED_VALUE'),
 
@@ -75,10 +81,29 @@ export function createGoogleApi(sheetId: string, tokens: TokenProvider, fetchFn:
     readFormulas: <T extends Tab>(tabs: readonly T[]) => read(tabs, 'FORMULA'),
 
     /** 여러 탭을 A1부터 한 번의 요청으로 덮어쓴다. */
-    async write(input: 'RAW' | 'USER_ENTERED', tabs: { tab: Tab; values: Rows }[]): Promise<void> {
-      await send(`${SHEETS}/${id}/values:batchUpdate`, 'write', {
-        valueInputOption: input,
-        data: tabs.map(({ tab, values }) => ({ range: `${tab}!A1`, values })),
+    write: (input: 'RAW' | 'USER_ENTERED', tabs: { tab: Tab; values: Rows }[]) =>
+      write(
+        input,
+        tabs.map(({ tab, values }) => ({ range: `${tab}!A1`, values })),
+      ),
+
+    /** 시세 확인 칸(A1:C1). 확인 탭이 없으면(400) null. */
+    async readScratch(render: 'UNFORMATTED_VALUE' | 'FORMULA'): Promise<unknown[] | null> {
+      try {
+        return (await read([SCRATCH], render))[SCRATCH][0] ?? []
+      } catch (error) {
+        if (error instanceof SheetDataError) return null
+        throw error
+      }
+    },
+
+    writeScratch: (input: 'RAW' | 'USER_ENTERED', row: readonly string[]) =>
+      write(input, [{ range: `${LOOKUP_TAB}!A1`, values: [[...row]] }]),
+
+    /** 숨긴 확인 탭을 더한다. 있던 탭은 바뀌지 않는다. */
+    async addScratch(): Promise<void> {
+      await send(`${SHEETS}/${id}:batchUpdate`, 'write', {
+        requests: [{ addSheet: { properties: { title: LOOKUP_TAB, hidden: true } } }],
       })
     },
 

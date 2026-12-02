@@ -8,6 +8,8 @@ import {
   emptyGoal,
   emptySchedule,
   goalDraftOf,
+  priced,
+  repriced,
   validateAsset,
   validateGoal,
   validateSchedule,
@@ -193,5 +195,37 @@ describe('validateGoal', () => {
 
   it('round-trips a stored goal through the form', () => {
     for (const goal of DEMO.goals) expect(goalOf(goalDraftOf(goal))).toStrictEqual(goal)
+  })
+})
+
+describe('price currency', () => {
+  const start = () => priced({ ...emptyDraft('a', 'stock', 'o'), ticker: '005930', avgPrice: '65,000', manualPrice: '70,000' })
+
+  it('empties the prices when the currency changes and restores them on the way back', () => {
+    const overseas = repriced(start(), { ...start().draft, kind: '해외' })
+    expect(overseas.draft).toMatchObject({ kind: '해외', avgPrice: '', manualPrice: '', ticker: '005930' })
+    const typed = repriced(overseas, { ...overseas.draft, avgPrice: '190' })
+    const back = repriced(typed, { ...typed.draft, kind: '코스닥' })
+    expect(back.draft).toMatchObject({ avgPrice: '65,000', manualPrice: '70,000' })
+    expect(repriced(back, { ...back.draft, kind: '해외' }).draft).toMatchObject({ avgPrice: '190', manualPrice: '' })
+  })
+
+  it('keeps the prices between domestic markets', () => {
+    expect(repriced(start(), { ...start().draft, kind: '코스닥' }).draft.avgPrice).toBe('65,000')
+  })
+
+  it('remembers the currency while another category is chosen', () => {
+    const overseas = repriced(start(), { ...start().draft, kind: '해외' })
+    const typed = repriced(overseas, { ...overseas.draft, avgPrice: '190' })
+    const cash = repriced(typed, { ...typed.draft, category: 'cash', kind: '입출금' })
+    const stock = repriced(cash, { ...cash.draft, category: 'stock', kind: '코스피' })
+    expect(stock.draft.avgPrice).toBe('65,000')
+  })
+})
+
+describe('pasted ticker', () => {
+  it('is saved without its prefix', () => {
+    const result = validateAsset({ ...emptyDraft('a', 'stock', 'o'), ticker: 'krx:005930', quantity: '1', avgPrice: '1' })
+    expect(result).toMatchObject({ ok: true, asset: { ticker: '005930' } })
   })
 })
