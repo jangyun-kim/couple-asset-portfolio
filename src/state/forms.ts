@@ -1,15 +1,22 @@
-import { useCallback } from 'react'
-import { useToast } from '../ui/Toast'
+import { createContext, useContext } from 'react'
+import type { Category, Market } from '../domain/types'
 
-/** 화면이 여는 입력 창. `add`는 + 버튼이며 지금 화면(useStore().nav)에 맞는 창을 연다. */
+/**
+ * 화면이 여는 입력 창.
+ * `add`는 category를 주면 그 종류(주식은 market까지)를 미리 고른 자산 추가이고,
+ * 없으면 + 버튼처럼 지금 화면(useStore().nav)에 맞는 창을 연다.
+ * 홈 탭에서 추가해 저장하면 그 종류의 화면으로 가고, 다른 탭에서는 보던 화면에 머문다.
+ */
 export type FormRequest =
-  | { kind: 'add' }
+  | { kind: 'add'; category?: Category | 'loan'; market?: Market }
   | { kind: 'edit'; target: 'asset' | 'loan'; id: string }
   | { kind: 'goal' }
   | { kind: 'owners' }
 
-/** 입력 창이 만들어지기 전의 자리 */
+export const FormContext = createContext<((request: FormRequest) => void) | null>(null)
+
 export function useOpenForm(): (request: FormRequest) => void {
-  const toast = useToast()
-  return useCallback(() => toast('입력 기능은 준비 중입니다'), [toast])
+  const open = useContext(FormContext)
+  if (!open) throw new Error('FormHost가 필요합니다')
+  return open
 }

@@ -1,9 +1,15 @@
-import type { Asset, Category, Portfolio, Scope, StockAsset } from './types'
+import type { Asset, Category, Loan, Portfolio, Scope, StockAsset } from './types'
 
-const HOUSING: readonly Category[] = ['jeonse', 'realestate']
+export const HOUSING: readonly Category[] = ['jeonse', 'realestate']
 
 export const inScope = <T extends { ownerId: string }>(items: T[], scope: Scope) =>
   scope === 'all' ? items : items.filter((x) => x.ownerId === scope)
+
+/** 화면에 보일 이름. 주식은 이름이 비면 조회된 종목명, 종목코드 순이고, 그 밖은 구분을 쓴다. */
+export function displayName(item: Asset | Loan, p: Pick<Portfolio, 'quoteNames'>): string {
+  if (item.name) return item.name
+  return 'category' in item && item.category === 'stock' ? p.quoteNames[item.id] || item.ticker : item.kind
+}
 
 const sum = (values: number[]) => values.reduce((total, v) => total + v, 0)
 

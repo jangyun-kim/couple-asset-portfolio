@@ -1,0 +1,247 @@
+import { act, fireEvent, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { describe, expect, it, vi } from 'vitest'
+import type { Mutation } from '../../src/domain/mutations'
+import { useOpenForm, type FormRequest } from '../../src/state/forms'
+import { useStore } from '../../src/state/store'
+import { click, demo, dialog, main, open, openCategory, pick, type } from './helpers'
+
+const labels = () => [...dialog().querySelectorAll('.body label, .body .label')].map((x) => x.textContent)
+
+const COMMON = ['종류', '구분']
+const FIELDS: [string, string[]][] = [
+  ['주식', [...COMMON, '종목명(선택)', '명의', '종목코드', '보유 수량', '평균 매수가(원)', '현재가(원, 선택)', '메모(선택)']],
+  ['투자', [...COMMON, '이름', '명의', '현재 평가금액(만원)', '원금(만원, 선택)', '메모(선택)']],
+  ['예/적금', [...COMMON, '이름', '명의', '금액(만원)', '금리(%, 선택)', '만기일(선택)', '메모(선택)']],
+  ['연금', [...COMMON, '이름', '명의', '현재 평가금액(만원)', '원금(만원, 선택)', '메모(선택)']],
+  ['전세자금', [...COMMON, '이름', '명의', '금액(만원)', '계약 만료일', '메모(선택)']],
+  ['부동산', [...COMMON, '이름', '명의', '현재 추정 금액(만원)', '메모(선택)']],
+  ['현금', [...COMMON, '이름', '명의', '금액(만원)', '메모(선택)']],
+  ['기타', [...COMMON, '이름', '명의', '금액(만원)', '메모(선택)']],
+  ['대출', [...COMMON, '이름', '명의', '잔액(만원)', '금리(%)', '만기일(선택)', '연결 자산(선택)', '메모(선택)']],
+]
+
+function spy(base = demo()) {
+  const apply = vi.fn(base.apply)
+  return { repository: { ...base, apply }, apply }
+}
+
+const saves = (apply: { mock: { calls: [Mutation][] } }) => apply.mock.calls.map(([m]) => m)
+
+const tapVeil = () => {
+  const veil = dialog().parentElement!
+  fireEvent.pointerDown(veil)
+  fireEvent.click(veil)
+}
+
+async function addCash(name: string, amount: string) {
+  await click('자산 추가')
+  await pick('종류', '현금')
+  await type('이름', name)
+  await type('금액(만원)', amount)
+}
+
+describe('asset form', () => {
+  it('shows the fields of each kind', async () => {
+    await open()
+    await click('자산 추가')
+    expect(dialog()).toHaveAccessibleName('자산 추가')
+    let current = '주식'
+    for (const [kind, fields] of FIELDS) {
+      if (kind !== current) await pick('종류', kind)
+      current = kind
+      expect(labels(), kind).toEqual(fields)
+    }
+  })
+
+  it('switches the price currency for overseas stocks', async () => {
+    await open()
+    await click('자산 추가')
+    await pick('구분', '해외')
+    expect(labels()).toContain('티커')
+    expect(labels()).toContain('평균 매수가($)')
+    expect(labels()).toContain('현재가($, 선택)')
+  })
+
+  it('shows errors and saves nothing for bad input', async () => {
+    const { repository, apply } = spy()
+    await open(repository)
+    await click('자산 추가')
+    await type('종목코드', '")')
+    await type('보유 수량', '0')
+    await type('평균 매수가(원)', '100')
+    await click('저장')
+    expect(screen.getByLabelText('종목코드')).toHaveAccessibleDescription('종목코드 6자리를 확인해 주세요')
+    expect(screen.getByLabelText('보유 수량')).toHaveAttribute('aria-invalid', 'true')
+    expect(screen.getByLabelText('평균 매수가(원)')).not.toHaveAttribute('aria-invalid')
+    await pick('종류', '현금')
+    await type('이름', '새 통장')
+    await type('금액(만원)', 'abc')
+    await click('저장')
+    expect(screen.getByLabelText('금액(만원)')).toHaveAttribute('aria-invalid', 'true')
+    expect(dialog()).toBeInTheDocument()
+    expect(apply).not.toHaveBeenCalled()
+  })
+
+  it('saves 1,200 만원 as won and shows the category it was added to', async () => {
+    const { repository, apply } = spy()
+    await open(repository)
+    await addCash('새 통장', '1,200')
+    await click('저장')
+    expect(saves(apply)).toMatchObject([{ type: 'saveAsset', asset: { category: 'cash', amount: 12_000_000, ownerId: 'owner-me' } }])
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(screen.getByRole('status')).toHaveTextContent('저장했습니다')
+    expect(screen.getByRole('heading', { name: '현금' })).toBeInTheDocument()
+    expect(main()).toHaveTextContent('새 통장')
+    expect(main()).toHaveTextContent('2,000만원')
+  })
+
+  it('preselects the category of the screen and the selected owner', async () => {
+    await open()
+    await click('배우자')
+    await openCategory('연금')
+    await click('자산 추가')
+    expect(screen.getByRole('button', { name: '종류 연금' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '명의 배우자' })).toBeInTheDocument()
+  })
+
+  it('opens from another screen with a preset and stays there after saving', async () => {
+    function Opener({ request }: { request: FormRequest }) {
+      const openForm = useOpenForm()
+      return useStore().nav.name === 'check' ? (
+        <button type="button" onClick={() => openForm(request)}>
+          열기
+        </button>
+      ) : null
+    }
+    await open(demo(), <Opener request={{ kind: 'add', category: 'stock', market: 'OVERSEAS' }} />)
+    await click('점검')
+    await click('열기')
+    expect(screen.getByRole('button', { name: '구분 해외' })).toBeInTheDocument()
+    await type('티커', 'msft')
+    await type('보유 수량', '1')
+    await type('평균 매수가($)', '400')
+    await click('저장')
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(screen.getByRole('heading', { name: '재무 점검' })).toBeInTheDocument()
+  })
+
+  it('preselects from a metric screen', async () => {
+    function Opener() {
+      const { go, nav } = useStore()
+      return nav.name === 'home' ? (
+        <button type="button" onClick={() => go({ name: 'metric', id: 'abroad' })}>
+          지표로
+        </button>
+      ) : null
+    }
+    await open(demo(), <Opener />)
+    await click('지표로')
+    await click('자산 추가')
+    expect(screen.getByRole('button', { name: '종류 주식' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '구분 해외' })).toBeInTheDocument()
+  })
+
+  it('keeps the plan tab button as a placeholder', async () => {
+    await open()
+    await click('일정')
+    await click('일정 추가')
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(screen.getByRole('status')).toHaveTextContent('입력 기능은 준비 중입니다')
+  })
+
+  it('is dirty only while the values differ', async () => {
+    await open()
+    await click('자산 추가')
+    await type('보유 수량', '1')
+    tapVeil()
+    expect(dialog()).toBeInTheDocument()
+    expect(screen.getByRole('status')).toHaveTextContent('저장하거나 취소해 주세요')
+    await type('보유 수량', '')
+    await pick('종류', '대출')
+    await pick('종류', '주식')
+    tapVeil()
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('keeps the input on failure and retries with the same id without duplicating', async () => {
+    const base = demo()
+    let fail = true
+    const apply = vi.fn((m: Mutation) => (fail ? Promise.reject(new Error('x')) : base.apply(m)))
+    await open({ ...base, apply })
+    await addCash('새 통장', '5')
+    await click('저장')
+    expect(await screen.findByText('저장하지 못했습니다')).toBeInTheDocument()
+    expect(screen.getByLabelText('이름')).toHaveValue('새 통장')
+    fail = false
+    await click('저장')
+    expect(screen.queryByRole('dialog')).toBeNull()
+    const ids = saves(apply).map((m) => (m.type === 'saveAsset' ? m.asset.id : ''))
+    expect(ids).toHaveLength(2)
+    expect(ids[0]).toBe(ids[1])
+    expect(ids[0]).toMatch(/^[0-9a-f-]{36}$/)
+    expect(screen.getAllByRole('button', { name: /새 통장/ })).toHaveLength(1)
+  })
+
+  it('ignores a second tap while saving', async () => {
+    const base = demo()
+    let release = () => {}
+    const apply = vi.fn(async (m: Mutation) => {
+      await new Promise<void>((resolve) => (release = resolve))
+      return base.apply(m)
+    })
+    await open({ ...base, apply })
+    await addCash('새 통장', '5')
+    const save = screen.getByRole('button', { name: '저장' })
+    // 저장은 앞선 작업 뒤에 시작하므로 한 번 기다린 다음 끝낸다.
+    await act(async () => {
+      fireEvent.click(save)
+      fireEvent.click(save)
+    })
+    expect(screen.getByRole('button', { name: /저장 중/ })).toBeDisabled()
+    await act(async () => release())
+    expect(apply).toHaveBeenCalledTimes(1)
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('edits an item from its row, keeping the current route', async () => {
+    const { repository, apply } = spy()
+    await open(repository)
+    await openCategory('예/적금')
+    await click(/^예?정기예금/)
+    expect(dialog()).toHaveAccessibleName('예/적금 수정')
+    expect(screen.queryByRole('button', { name: /^종류 / })).toBeNull()
+    expect(screen.getByLabelText('금액(만원)')).toHaveValue('2,500')
+    expect(screen.getByLabelText('금리(%, 선택)')).toHaveValue('3.4')
+    expect(screen.getByLabelText('만기일(선택)')).toHaveValue('2027-01-15')
+    await type('금액(만원)', '3,000')
+    await type('금리(%, 선택)', '')
+    await click('저장')
+    const [m] = saves(apply)
+    expect(m).toMatchObject({ type: 'saveAsset', asset: { id: 'asset-deposit', amount: 30_000_000 } })
+    expect(m!.type === 'saveAsset' && 'rate' in m!.asset).toBe(false)
+    expect(screen.getByRole('heading', { name: '예/적금' })).toBeInTheDocument()
+    expect(main()).toHaveTextContent('4,900만원')
+  })
+
+  it('deletes from the edit sheet with undo', async () => {
+    await open()
+    await openCategory('예/적금')
+    await click(/^예?정기예금/)
+    await userEvent.click(within(dialog()).getByRole('button', { name: '삭제' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(main()).not.toHaveTextContent('정기예금')
+    expect(screen.getByRole('status')).toHaveTextContent('정기예금 삭제됨')
+    await click('실행 취소')
+    expect(main()).toHaveTextContent('정기예금')
+  })
+
+  it('opens an edit sheet from search results', async () => {
+    await open()
+    await click('검색 열기')
+    await userEvent.type(screen.getByRole('searchbox', { name: '검색' }), '신용')
+    await click(/신용대출/)
+    expect(dialog()).toHaveAccessibleName('대출 수정')
+    expect(screen.getByLabelText('잔액(만원)')).toHaveValue('1,000')
+  })
+})

@@ -5,6 +5,7 @@ import App, { Shell } from '../../src/App'
 import { DEMO } from '../../src/data/demoData'
 import { createDemoRepository } from '../../src/data/demoRepository'
 import type { Repository } from '../../src/data/repository'
+import { FormHost } from '../../src/forms/FormHost'
 import { StoreProvider } from '../../src/state/store'
 import { ToastProvider } from '../../src/ui/Toast'
 
@@ -12,7 +13,9 @@ async function open(repository: Repository = createDemoRepository(DEMO, '2026-12
   const view = render(
     <ToastProvider>
       <StoreProvider repository={repository} today="2026-12-02">
-        <Shell />
+        <FormHost>
+          <Shell />
+        </FormHost>
       </StoreProvider>
     </ToastProvider>,
   )
@@ -205,9 +208,9 @@ describe('home', () => {
     expect(screen.queryByRole('button', { name: '+ 목표 추가' })).toBeNull()
   })
 
-  it('answers editing buttons with a placeholder for now', async () => {
+  it('answers the goal button with a placeholder for now', async () => {
     await open()
-    await click('자산 추가')
+    await click('+ 목표 추가')
     expect(screen.getByRole('status')).toHaveTextContent('입력 기능은 준비 중입니다')
   })
 })

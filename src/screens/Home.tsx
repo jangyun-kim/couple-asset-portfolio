@@ -2,8 +2,8 @@ import { useState } from 'react'
 import { dLabel, events, type PlanEvent } from '../domain/events'
 import { goalProgress, visibleGoals } from '../domain/goals'
 import { monthChange, trend } from '../domain/trend'
-import type { Category, Goal } from '../domain/types'
-import { byCategory, inScope, summarize, valueOf } from '../domain/valuation'
+import type { Category, Goal, Portfolio, Scope } from '../domain/types'
+import { byCategory, displayName, HOUSING, inScope, summarize, valueOf } from '../domain/valuation'
 import { useOpenForm } from '../state/forms'
 import { errorMessage, useStore } from '../state/store'
 import { Donut } from '../ui/Donut'
@@ -15,9 +15,8 @@ import { Switch } from '../ui/Switch'
 import { useToast } from '../ui/Toast'
 import { TrendChart } from '../ui/TrendChart'
 import { dotDate, META, percent, type Kind } from './meta'
-import { HideButton } from './parts'
+import { HideButton, ItemSwipe, OwnerBar, TopItems } from './parts'
 
-const TOP_ITEMS = 3
 const HOUSING_SWITCH = '주거 자산(전세·부동산) 빼고 보기'
 
 function asOf(fetchedAt: string): string {
@@ -42,7 +41,7 @@ export function Home() {
         <SearchResults query={query} />
       ) : (
         <>
-          <Owners />
+          <OwnerBar />
           <NetCard />
           <Assets />
           <Debts />
@@ -75,46 +74,26 @@ function SearchResults({ query }: { query: string }) {
     }),
   ]
   const found = all.filter(({ item, kind }) =>
-    `${item.name} ${ownerName(item.ownerId)} ${META[kind].label}`.toLowerCase().includes(needle),
+    `${displayName(item, data)} ${ownerName(item.ownerId)} ${META[kind].label}`.toLowerCase().includes(needle),
   )
 
   return (
     <section aria-label="검색 결과">
       <List className="soft">
         {found.map(({ target, item, kind, amount }) => (
-          <Row
-            key={item.id}
-            lead={<RowIcon color={META[kind].color}>{META[kind].icon}</RowIcon>}
-            title={item.name}
-            sub={`${META[kind].label} · ${ownerName(item.ownerId)}`}
-            value={amount}
-            onClick={role === 'editor' ? () => openForm({ kind: 'edit', target, id: item.id }) : undefined}
-          />
+          <ItemSwipe key={item.id} target={target} id={item.id}>
+            <Row
+              lead={<RowIcon color={META[kind].color}>{META[kind].icon}</RowIcon>}
+              title={displayName(item, data)}
+              sub={`${META[kind].label} · ${ownerName(item.ownerId)}`}
+              value={amount}
+              onClick={role === 'editor' ? () => openForm({ kind: 'edit', target, id: item.id }) : undefined}
+            />
+          </ItemSwipe>
         ))}
         {found.length === 0 && <div className="r mu">검색 결과가 없습니다</div>}
       </List>
     </section>
-  )
-}
-
-function Owners() {
-  const { data, scope, setScope, role } = useStore()
-  const openForm = useOpenForm()
-  return (
-    <>
-      <Segmented
-        value={scope}
-        options={[['all', '전체'], ...data.owners.map((o) => [o.id, o.name] as const)]}
-        onChange={setScope}
-      />
-      {role === 'editor' && (
-        <div className="ownedit">
-          <button type="button" className="link" onClick={() => openForm({ kind: 'owners' })}>
-            명의 편집
-          </button>
-        </div>
-      )}
-    </>
   )
 }
 
@@ -149,11 +128,23 @@ function NetCard() {
   )
 }
 
+/** 항목은 있지만 합계가 0이라 도넛에 없는 종류. 목록에서는 계속 들어갈 수 있어야 한다. */
+function unvalued(p: Portfolio, scope: Scope, excludeHousing: boolean, shown: Category[]) {
+  const rest = inScope(p.assets, scope).filter(
+    (a) => !shown.includes(a.category) && !(excludeHousing && HOUSING.includes(a.category)),
+  )
+  return [...new Set(rest.map((a) => a.category))].map((category) => {
+    const items = rest.filter((a) => a.category === category)
+    return { category, value: 0, count: items.length, unpriced: items.some((a) => valueOf(a, p) === null) }
+  })
+}
+
 /** 자산 도넛과 종류별 목록. 대출은 넣지 않는다. */
 function Assets() {
   const { data, scope, money, excludeHousing, setExcludeHousing, go } = useStore()
-  const groups = byCategory(data, scope, { excludeHousing })
+  const groups = byCategory(data, scope, { excludeHousing }).map((g) => ({ ...g, unpriced: false }))
   const total = groups.reduce((sum, g) => sum + g.value, 0)
+  const listed = [...groups, ...unvalued(data, scope, excludeHousing, groups.map((g) => g.category))]
 
   return (
     <>
@@ -166,7 +157,7 @@ function Assets() {
             color: META[g.category].color,
           }))}
           center={[excludeHousing ? '주거 제외 자산' : '총자산', money(total)]}
-          renderDetail={(id) => <CategoryDetail category={id as Category} />}
+          renderDetail={(id) => <CategoryTip category={id as Category} />}
         />
         <div className="sw">
           <span>{HOUSING_SWITCH}</span>
@@ -175,46 +166,36 @@ function Assets() {
       </div>
       <h2 className="hd">자산</h2>
       <List>
-        {groups.map((g) => (
+        {listed.map((g) => (
           <Row
             key={g.category}
             lead={<RowIcon color={META[g.category].color}>{META[g.category].icon}</RowIcon>}
             title={META[g.category].label}
             sub={`${g.count}개 항목`}
-            value={money(g.value)}
-            valueSub={percent(g.value, total)}
+            value={g.unpriced ? '시세 없음' : money(g.value)}
+            valueSub={g.unpriced ? undefined : percent(g.value, total)}
             onClick={() => go({ name: 'category', category: g.category })}
           />
         ))}
-        {groups.length === 0 && <div className="r mu">해당 자산이 없습니다</div>}
+        {listed.length === 0 && <div className="r mu">해당 자산이 없습니다</div>}
       </List>
     </>
   )
 }
 
 /** 도넛에서 고른 종류의 금액과 큰 항목 */
-function CategoryDetail({ category }: { category: Category }) {
-  const { data, scope, money, go } = useStore()
+function CategoryTip({ category }: { category: Category }) {
+  const { data, scope, go } = useStore()
   const items = inScope(data.assets, scope)
     .filter((a) => a.category === category)
     .flatMap((a) => {
       const value = valueOf(a, data)
       return value === null ? [] : [{ asset: a, value }]
     })
-    .sort((a, b) => b.value - a.value)
 
   return (
     <>
-      <div className="amount">{money(items.reduce((sum, x) => sum + x.value, 0))}</div>
-      {items.slice(0, TOP_ITEMS).map(({ asset, value }) => (
-        <div className="ln item" key={asset.id}>
-          <span>
-            {asset.name} <span className="mu">{data.owners.find((o) => o.id === asset.ownerId)?.name}</span>
-          </span>
-          <span>{money(value)}</span>
-        </div>
-      ))}
-      {items.length > TOP_ITEMS && <div className="mu more">외 {items.length - TOP_ITEMS}개</div>}
+      <TopItems items={items} />
       <button type="button" onClick={() => go({ name: 'category', category })}>
         자세히 보기 ›
       </button>

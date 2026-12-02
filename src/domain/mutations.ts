@@ -67,6 +67,23 @@ function saveSchedule(p: Portfolio, schedule: Schedule): Portfolio {
   }
 }
 
+const omit = <T,>(record: Record<string, T>, key: string): Record<string, T> =>
+  Object.fromEntries(Object.entries(record).filter(([k]) => k !== key))
+
+/** 종목이 바뀌면 앞 종목의 시세와 종목명은 버린다. */
+function saveAsset(p: Portfolio, asset: Asset): Portfolio {
+  const before = p.assets.find((a) => a.id === asset.id)
+  const replaced =
+    before?.category === 'stock' &&
+    asset.category === 'stock' &&
+    (before.ticker !== asset.ticker || before.market !== asset.market)
+  return {
+    ...p,
+    assets: upsert(p.assets, asset),
+    ...(replaced ? { quotes: omit(p.quotes, asset.id), quoteNames: omit(p.quoteNames, asset.id) } : {}),
+  }
+}
+
 /** 삭제한 자산·대출을 가리키는 목표·일정·대출의 연결은 그대로 둔다. */
 function remove(p: Portfolio, target: Extract<Mutation, { type: 'delete' }>['target'], id: string): Portfolio {
   switch (target) {
@@ -87,7 +104,7 @@ function remove(p: Portfolio, target: Extract<Mutation, { type: 'delete' }>['tar
 export function applyMutation(p: Portfolio, m: Mutation): Portfolio {
   switch (m.type) {
     case 'saveAsset':
-      return syncGoals({ ...p, assets: upsert(p.assets, m.asset) })
+      return syncGoals(saveAsset(p, m.asset))
     case 'saveLoan':
       return syncGoals({ ...p, loans: upsert(p.loans, m.loan) })
     case 'saveGoal':

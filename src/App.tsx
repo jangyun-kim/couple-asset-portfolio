@@ -2,6 +2,8 @@ import { useLayoutEffect, useRef, useState } from 'react'
 import { DEMO } from './data/demoData'
 import { createDemoRepository } from './data/demoRepository'
 import type { Repository } from './data/repository'
+import { FormHost } from './forms/FormHost'
+import { CategoryDetail } from './screens/CategoryDetail'
 import { Home } from './screens/Home'
 import { Placeholder } from './screens/Placeholder'
 import { Welcome } from './screens/Welcome'
@@ -36,7 +38,7 @@ function Screen() {
 
   return (
     <main key={route} ref={main} className={`screen ${motion}`} onClick={previous ? onBlank : undefined}>
-      {nav.name === 'home' ? <Home /> : <Placeholder />}
+      {nav.name === 'home' ? <Home /> : nav.name === 'category' ? <CategoryDetail category={nav.category} /> : <Placeholder />}
     </main>
   )
 }
@@ -75,7 +77,9 @@ export default function App({ today }: { today?: string }) {
     <ToastProvider>
       {repository ? (
         <StoreProvider repository={repository} today={today}>
-          <Shell />
+          <FormHost>
+            <Shell />
+          </FormHost>
         </StoreProvider>
       ) : (
         <Welcome onDemo={() => setRepository(createDemoRepository(DEMO, today))} />

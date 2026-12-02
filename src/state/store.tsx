@@ -4,6 +4,7 @@ import { formatWon, localToday } from '../domain/format'
 import type { MetricId } from '../domain/metrics'
 import { RuleError, type Mutation } from '../domain/mutations'
 import type { Category, Portfolio, Scope } from '../domain/types'
+import { displayName } from '../domain/valuation'
 import { ProgressBar } from '../ui/ProgressBar'
 import type { TabId } from '../ui/TabBar'
 import { useToast } from '../ui/Toast'
@@ -80,7 +81,7 @@ function restoration(p: Portfolio, target: DeleteTarget, id: string): { name: st
   switch (target) {
     case 'asset': {
       const asset = find(p.assets)
-      return asset ? { name: asset.name, steps: [{ type: 'saveAsset', asset }] } : null
+      return asset ? { name: displayName(asset, p), steps: [{ type: 'saveAsset', asset }] } : null
     }
     case 'loan': {
       const loan = find(p.loans)

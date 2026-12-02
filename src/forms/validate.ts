@@ -1,0 +1,155 @@
+import { normalizeTicker } from '../data/google/schema'
+import { monthNumberOfDate } from '../domain/events'
+import { parseAmount } from '../domain/format'
+import { KINDS, type Asset, type Category, type Loan, type Market } from '../domain/types'
+
+export type FormKind = Category | 'loan'
+
+/** 입력 창의 값. 숫자도 입력한 문자열 그대로 둔다. */
+export interface AssetDraft {
+  id: string
+  category: FormKind
+  /** 구분. 주식은 구분이 시장을 정한다. */
+  kind: string
+  ownerId: string
+  name: string
+  memo: string
+  ticker: string
+  quantity: string
+  /** 현지 통화. 국내는 원, 해외는 달러 */
+  avgPrice: string
+  manualPrice: string
+  /** 만원. 대출은 잔액 */
+  amount: string
+  /** 만원 */
+  principal: string
+  /** 연 % */
+  rate: string
+  /** YYYY-MM-DD */
+  maturity: string
+  /** 대출의 연결 자산. 없으면 빈 문자열 */
+  assetId: string
+}
+
+export type DraftErrors = Partial<Record<keyof AssetDraft, string>>
+
+export type Validation = { ok: true; asset: Asset | Loan } | { ok: false; errors: DraftErrors }
+
+const MAN = 10_000
+
+const MARKET_KIND: Record<Market, string> = { KOSPI: '코스피', KOSDAQ: '코스닥', OVERSEAS: '해외' }
+
+export const marketOf = (kind: string): Market | undefined =>
+  (Object.keys(MARKET_KIND) as Market[]).find((market) => MARKET_KIND[market] === kind)
+
+export function emptyDraft(id: string, category: FormKind, ownerId: string, market?: Market): AssetDraft {
+  return {
+    id,
+    category,
+    kind: category === 'stock' && market ? MARKET_KIND[market] : KINDS[category][0]!,
+    ownerId,
+    name: '',
+    memo: '',
+    ticker: '',
+    quantity: '',
+    avgPrice: '',
+    manualPrice: '',
+    amount: '',
+    principal: '',
+    rate: '',
+    maturity: '',
+    assetId: '',
+  }
+}
+
+const toInput = (v: number | undefined) =>
+  v !== undefined && Number.isFinite(v) ? v.toLocaleString('en-US', { maximumFractionDigits: 10 }) : ''
+
+const toMan = (won: number | undefined) => toInput(won === undefined ? undefined : won / MAN)
+
+/** 저장된 항목을 수정 창의 값으로 바꾼다. */
+export function draftOf(item: Asset | Loan): AssetDraft {
+  const base = (category: FormKind): AssetDraft => ({
+    ...emptyDraft(item.id, category, item.ownerId),
+    kind: item.kind,
+    name: item.name,
+    memo: item.memo,
+    maturity: item.maturity ?? '',
+  })
+  if ('balance' in item) {
+    return { ...base('loan'), amount: toMan(item.balance), rate: toInput(item.rate), assetId: item.assetId ?? '' }
+  }
+  if (item.category === 'stock') {
+    return {
+      ...base('stock'),
+      kind: MARKET_KIND[item.market],
+      ticker: item.ticker,
+      quantity: toInput(item.quantity),
+      avgPrice: toInput(item.avgPrice),
+      manualPrice: toInput(item.manualPrice),
+    }
+  }
+  return { ...base(item.category), amount: toMan(item.amount), principal: toMan(item.principal), rate: toInput(item.rate) }
+}
+
+const NOT_NEGATIVE = '0 이상의 숫자를 입력해 주세요'
+const POSITIVE = '0보다 큰 숫자를 입력해 주세요'
+
+/**
+ * 저장할 항목을 만든다. 시트에서 다시 읽을 때 버려지는 값은 오류로 돌려주고, 비운 선택 항목은 속성을 만들지 않는다.
+ */
+export function validateAsset(draft: AssetDraft): Validation {
+  const errors: DraftErrors = {}
+
+  const read = (field: keyof AssetDraft, unit: 1 | typeof MAN, positive: boolean): number => {
+    const parsed = parseAmount(draft[field], unit)
+    // 만원의 소수 입력은 원 단위로 맞춘다.
+    const value = parsed === null || unit === 1 ? parsed : Math.round(parsed)
+    if (value === null || (positive && value <= 0)) errors[field] = positive ? POSITIVE : NOT_NEGATIVE
+    return value ?? 0
+  }
+
+  const optional = <K extends 'manualPrice' | 'principal' | 'rate'>(field: K, unit: 1 | typeof MAN, positive = false) =>
+    (draft[field].trim() ? { [field]: read(field, unit, positive) } : {}) as { [P in K]?: number }
+
+  const maturity = draft.maturity.trim()
+  if (maturity && monthNumberOfDate(maturity) === null) errors.maturity = '날짜를 확인해 주세요'
+  else if (!maturity && draft.category === 'jeonse') errors.maturity = '계약 만료일을 입력해 주세요'
+  const dated = maturity ? { maturity } : {}
+
+  const name = draft.name.trim()
+  if (!name && draft.category !== 'stock') errors.name = '이름을 입력해 주세요'
+  if (!draft.ownerId) errors.ownerId = '명의를 골라 주세요'
+
+  const base = { id: draft.id, ownerId: draft.ownerId, name, kind: draft.kind, memo: draft.memo.trim(), ...dated }
+  const done = (asset: Asset | Loan): Validation =>
+    Object.keys(errors).length > 0 ? { ok: false, errors } : { ok: true, asset }
+
+  if (draft.category === 'loan') {
+    const balance = read('amount', MAN, false)
+    const rate = read('rate', 1, false)
+    return done({ ...base, balance, rate, ...(draft.assetId ? { assetId: draft.assetId } : {}) })
+  }
+
+  if (draft.category === 'stock') {
+    const market = marketOf(draft.kind)
+    if (!market) errors.kind = '구분을 골라 주세요'
+    const ticker = market ? normalizeTicker(market, draft.ticker) : null
+    if (!draft.ticker.trim()) errors.ticker = market === 'OVERSEAS' ? '티커를 입력해 주세요' : '종목코드를 입력해 주세요'
+    else if (ticker === null) errors.ticker = market === 'OVERSEAS' ? '티커를 확인해 주세요' : '종목코드 6자리를 확인해 주세요'
+    const quantity = read('quantity', 1, true)
+    const avgPrice = read('avgPrice', 1, true)
+    return done({
+      ...base,
+      category: 'stock',
+      market: market ?? 'KOSPI',
+      ticker: ticker ?? '',
+      quantity,
+      avgPrice,
+      ...optional('manualPrice', 1, true),
+    })
+  }
+
+  const amount = read('amount', MAN, false)
+  return done({ ...base, category: draft.category, amount, ...optional('principal', MAN), ...optional('rate', 1) })
+}

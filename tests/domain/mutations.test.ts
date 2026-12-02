@@ -25,6 +25,18 @@ const fails = (p: Portfolio, m: Mutation, message: RegExp) => {
 }
 
 describe('applyMutation save and delete', () => {
+  it('drops the stale quote when a stock changes its ticker or market', () => {
+    const samsung = DEMO.assets.find((a) => a.id === 'asset-samsung')!
+    const renamed = applyMutation(DEMO, { type: 'saveAsset', asset: { ...samsung, name: '새 이름' } })
+    expect(renamed.quotes['asset-samsung']).toBe(75_000)
+    for (const change of [{ ticker: '000660' }, { market: 'KOSDAQ' as const }]) {
+      const next = applyMutation(DEMO, { type: 'saveAsset', asset: { ...samsung, ...change } as Asset })
+      expect(next.quotes).not.toHaveProperty('asset-samsung')
+      expect(next.quoteNames).not.toHaveProperty('asset-samsung')
+      expect(next.quotes['asset-aapl']).toBe(250)
+    }
+  })
+
   it('upserts by id', () => {
     const once = applyMutation(DEMO, { type: 'saveAsset', asset: newAsset })
     expect(applyMutation(once, { type: 'saveAsset', asset: newAsset }).assets).toHaveLength(DEMO.assets.length + 1)

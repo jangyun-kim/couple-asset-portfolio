@@ -2,6 +2,7 @@ import { useRef, useState, type MouseEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { LoadingButton } from './LoadingButton'
 import { useToast } from './Toast'
+import { useKeyboardFit } from './useKeyboardFit'
 
 export type SheetProps = {
   title: string
@@ -20,6 +21,7 @@ export function Sheet({ title, onCancel, onSave, saving = false, dirty = false, 
   // 창 안에서 시작한 드래그가 바깥에서 끝나도 닫지 않는다.
   const startedOnVeil = useRef(true)
   const busy = saving || pending
+  const veil = useKeyboardFit()
 
   const tapVeil = (e: MouseEvent) => {
     const started = startedOnVeil.current
@@ -48,6 +50,7 @@ export function Sheet({ title, onCancel, onSave, saving = false, dirty = false, 
   return createPortal(
     <div
       className="veil"
+      ref={veil}
       onPointerDownCapture={(e) => (startedOnVeil.current = e.target === e.currentTarget)}
       onClick={tapVeil}
     >

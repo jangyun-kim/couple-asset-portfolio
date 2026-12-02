@@ -1,0 +1,111 @@
+import { describe, expect, it } from 'vitest'
+import { DEMO } from '../../src/data/demoData'
+import { findSheetIssues, fromRows, toRows } from '../../src/data/google/schema'
+import type { Asset, Loan } from '../../src/domain/types'
+import { draftOf, emptyDraft, validateAsset, type AssetDraft, type FormKind } from '../../src/forms/validate'
+
+const draft = (category: FormKind, fields: Partial<AssetDraft> = {}): AssetDraft => ({
+  ...emptyDraft('id-new', category, 'owner-me'),
+  name: '이름',
+  ...fields,
+})
+
+const stock = (fields: Partial<AssetDraft> = {}) => draft('stock', { ticker: '005930', quantity: '10', avgPrice: '65,000', ...fields })
+
+function errors(d: AssetDraft): string[] {
+  const result = validateAsset(d)
+  return result.ok ? [] : Object.keys(result.errors).sort()
+}
+
+function saved(d: AssetDraft): Asset | Loan {
+  const result = validateAsset(d)
+  if (!result.ok) throw new Error(JSON.stringify(result.errors))
+  return result.asset
+}
+
+describe('validateAsset', () => {
+  it('reads 만원 input as won and omits blank optional fields', () => {
+    expect(saved(draft('cash', { amount: '1,200', memo: '  ' }))).toStrictEqual({
+      id: 'id-new',
+      category: 'cash',
+      kind: '입출금',
+      name: '이름',
+      ownerId: 'owner-me',
+      memo: '',
+      amount: 12_000_000,
+    })
+    expect(saved(draft('invest', { amount: '1234.5678', principal: '1000' }))).toMatchObject({ amount: 12_345_678, principal: 10_000_000 })
+    expect(saved(draft('savings', { amount: '0', rate: '3.4', maturity: '2027-01-15' }))).toMatchObject({ amount: 0, rate: 3.4, maturity: '2027-01-15' })
+  })
+
+  it('rejects amounts that are not non-negative numbers', () => {
+    for (const amount of ['', 'abc', '-1', '1e3', '9'.repeat(400)]) expect(errors(draft('cash', { amount })), amount).toEqual(['amount'])
+    expect(errors(draft('invest', { amount: '1', principal: '-1' }))).toEqual(['principal'])
+    expect(errors(draft('savings', { amount: '1', rate: 'x' }))).toEqual(['rate'])
+  })
+
+  it('rejects invalid dates and requires the lease end date', () => {
+    expect(errors(draft('savings', { amount: '1', maturity: '2027-02-30' }))).toEqual(['maturity'])
+    expect(errors(draft('jeonse', { amount: '1' }))).toEqual(['maturity'])
+    expect(saved(draft('jeonse', { amount: '1', maturity: '2027-09-30' }))).toMatchObject({ maturity: '2027-09-30' })
+  })
+
+  it('requires a name except for stocks', () => {
+    expect(errors(draft('cash', { name: ' ', amount: '1' }))).toEqual(['name'])
+    expect(errors(draft('loan', { name: '', amount: '1', rate: '1' }))).toEqual(['name'])
+    expect(saved(stock({ name: '' }))).toMatchObject({ name: '' })
+  })
+
+  it('requires an owner', () => {
+    expect(errors(draft('cash', { ownerId: '', amount: '1' }))).toEqual(['ownerId'])
+  })
+
+  it('stores a normalized ticker and the market of the kind', () => {
+    expect(saved(stock({ kind: '해외', ticker: ' aapl ', avgPrice: '190.5' }))).toMatchObject({ market: 'OVERSEAS', ticker: 'AAPL', avgPrice: 190.5 })
+    expect(saved(stock({ kind: '코스닥' }))).toMatchObject({ market: 'KOSDAQ', quantity: 10, avgPrice: 65_000 })
+    expect(saved(stock())).not.toHaveProperty('manualPrice')
+    expect(saved(stock({ manualPrice: '80,000' }))).toMatchObject({ manualPrice: 80_000 })
+  })
+
+  it('rejects what loading would skip or discard for stocks', () => {
+    for (const ticker of ['', '  ', '")', 'AAPL']) expect(errors(stock({ ticker })), ticker).toEqual(['ticker'])
+    for (const quantity of ['', '0', '-1', 'abc']) expect(errors(stock({ quantity })), quantity).toEqual(['quantity'])
+    expect(errors(stock({ avgPrice: '0' }))).toEqual(['avgPrice'])
+    expect(errors(stock({ manualPrice: '0' }))).toEqual(['manualPrice'])
+  })
+
+  it('builds a loan', () => {
+    expect(saved(draft('loan', { amount: '1,000', rate: '0', assetId: 'asset-jeonse' }))).toStrictEqual({
+      id: 'id-new',
+      kind: '전세대출',
+      name: '이름',
+      ownerId: 'owner-me',
+      memo: '',
+      balance: 10_000_000,
+      rate: 0,
+      assetId: 'asset-jeonse',
+    })
+    expect(errors(draft('loan', { amount: '1', rate: '' }))).toEqual(['rate'])
+    expect(errors(draft('loan', { amount: '-1', rate: '-1' }))).toEqual(['amount', 'rate'])
+  })
+
+  it('presets the market of a new stock', () => {
+    expect(emptyDraft('x', 'stock', 'o', 'OVERSEAS').kind).toBe('해외')
+    expect(emptyDraft('x', 'stock', 'o').kind).toBe('코스피')
+    expect(emptyDraft('x', 'loan', 'o').kind).toBe('전세대출')
+  })
+
+  it('round-trips every demo item unchanged', () => {
+    for (const a of DEMO.assets) expect(saved(draftOf(a))).toStrictEqual(a)
+    for (const l of DEMO.loans) expect(saved(draftOf(l))).toStrictEqual(l)
+  })
+
+  it('produces records the sheet reads back without issues', () => {
+    const asset = saved(stock({ name: '', manualPrice: '1' })) as Asset
+    const cash = { ...(saved(draft('cash', { amount: '1' })) as Asset), id: 'id-cash' }
+    const loan = { ...(saved(draft('loan', { amount: '1', rate: '1' })) as Loan), id: 'id-loan' }
+    const { quotes: _, ...rows } = toRows({ ...DEMO, assets: [asset, cash], loans: [loan] })
+    expect(findSheetIssues(rows)).toEqual([])
+    expect(fromRows(rows, '')).toMatchObject({ assets: [asset, cash], loans: [loan] })
+  })
+})
