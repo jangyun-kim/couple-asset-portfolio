@@ -86,6 +86,45 @@ describe('goal list', () => {
     expect(fields()).toEqual({ ...none, scope: true, current: true })
   })
 
+  it('keeps the chosen item when the checked method is tapped again', async () => {
+    const { repository, apply } = spied()
+    await open(repository)
+    await click(/신용대출 다 갚기/)
+    await click('목표 수정')
+    await pick('연결 항목', '전세자금대출 · 공동')
+    await pick('목표 방식', '대출 상환')
+    expect(row(/^연결 항목 /)).toHaveTextContent('전세자금대출 · 공동')
+    await click('저장')
+    expect(saved(apply)).toMatchObject([{ type: 'loan', refId: 'loan-jeonse' }])
+  })
+
+  it('keeps the chosen item of each method across switches', async () => {
+    await open()
+    await click('+ 목표 추가')
+    await pick('목표 방식', '대출 상환')
+    await pick('연결 항목', '신용대출 · 본인')
+    await pick('목표 방식', '대출 상환')
+    expect(row(/^연결 항목 /)).toHaveTextContent('신용대출 · 본인')
+    await pick('목표 방식', '특정 항목')
+    await pick('연결 항목', '정기예금 · 본인')
+    await pick('목표 방식', '순자산')
+    await pick('목표 방식', '대출 상환')
+    expect(row(/^연결 항목 /)).toHaveTextContent('신용대출 · 본인')
+    await pick('목표 방식', '특정 항목')
+    expect(row(/^연결 항목 /)).toHaveTextContent('정기예금 · 본인')
+  })
+
+  it('is unchanged again after switching back to the stored method', async () => {
+    await open()
+    await click(/신용대출 다 갚기/)
+    await click('목표 수정')
+    await pick('목표 방식', '특정 항목')
+    await pick('목표 방식', '대출 상환')
+    expect(row(/^연결 항목 /)).toHaveTextContent('신용대출 · 본인')
+    tapVeil()
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
   it('saves a linked goal by id and follows the item owner', async () => {
     const { repository, apply } = spied()
     await open(repository)

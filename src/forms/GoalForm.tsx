@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { CATEGORY_LABEL, GOAL_TYPE_LABEL, type Category, type GoalType } from '../domain/types'
 import { displayName } from '../domain/valuation'
 import { errorMessage, useStore } from '../state/store'
@@ -36,9 +36,20 @@ export function GoalForm({ initial, editing, onClose }: GoalFormProps) {
 
   const itemsOf = (t: GoalType) => (t === 'asset' ? data.assets : t === 'loan' ? data.loans : [])
 
-  /** 연결 항목은 방식마다 다르다. 처음 방식은 처음 값을, 다른 방식은 첫 항목을 고른다. */
+  /** 방식마다 마지막으로 고른 연결 항목 */
+  const picked = useRef<Partial<Record<GoalType, string>>>({ [initial.type]: initial.refId })
+
+  /** 연결 항목은 방식마다 다르다. 그 방식에서 고른 값이 아직 쓸 수 있으면 되살리고, 아니면 첫 항목을 고른다. */
   const changeType = (next: GoalType) => {
-    const refId = next === initial.type ? initial.refId : (itemsOf(next)[0]?.id ?? '')
+    // 드롭다운은 이미 고른 항목을 눌러도 알린다.
+    if (next === type) return
+    picked.current[type] = draft.refId
+    const items = itemsOf(next)
+    const kept = picked.current[next]
+    // 처음 방식의 저장된 값은 항목이 없어졌어도 그대로 둔다.
+    const usable =
+      kept !== undefined && (items.some((x) => x.id === kept) || (next === initial.type && kept === initial.refId))
+    const refId = usable ? kept : (items[0]?.id ?? '')
     setDraft((d) => ({ ...d, type: next, refId }))
     setErrors({})
   }

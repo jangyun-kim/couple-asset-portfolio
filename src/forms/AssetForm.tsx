@@ -39,6 +39,8 @@ export function AssetForm({ initial, editing, onClose }: AssetFormProps) {
 
   /** 종류가 바뀌면 그 종류에만 있는 값은 비운다. 처음 종류로 돌아오면 처음 값을 되살린다. */
   const changeCategory = (next: FormKind) => {
+    // 드롭다운은 이미 고른 항목을 눌러도 알린다.
+    if (next === category) return
     const { kind, principal, rate, maturity, assetId } = initial
     const own =
       next === initial.category

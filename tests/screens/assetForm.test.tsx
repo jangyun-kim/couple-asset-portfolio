@@ -54,6 +54,18 @@ describe('asset form', () => {
     }
   })
 
+  it('keeps the entered values when the checked kind is tapped again', async () => {
+    await open()
+    await click('자산 추가')
+    await pick('구분', '해외')
+    await pick('종류', '주식')
+    expect(screen.getByRole('button', { name: '구분 해외' })).toBeInTheDocument()
+    await pick('종류', '대출')
+    await type('금리(%)', '4')
+    await pick('종류', '대출')
+    expect(screen.getByLabelText('금리(%)')).toHaveValue('4')
+  })
+
   it('switches the price currency for overseas stocks', async () => {
     await open()
     await click('자산 추가')
