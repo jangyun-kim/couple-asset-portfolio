@@ -448,3 +448,15 @@ button[data-pressed], a.del[data-pressed] { transform: scale(.92); filter: brigh
   /* 진행 중임을 알리는 스피너는 천천히 계속 돈다. */
   .spin { animation-duration: 1.6s !important; animation-iteration-count: infinite !important; }
 }
+
+/* ---------- 연결, 초대, 안내 ---------- */
+.actions { display: flex; gap: 8px; }
+.card.status > p { margin: 0 0 8px; }
+.card.status > .del { margin-bottom: 8px; }
+.card.linktext { overflow-wrap: anywhere; -webkit-user-select: text; user-select: text; }
+.veil.relogin { z-index: 35; cursor: auto; }
+.steps { padding: 0; list-style: none; }
+.steps svg { flex: none; width: 40px; height: 40px; fill: none; stroke: var(--blue); stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.welcome { justify-content: safe center; }
+.welcome > * { flex: none; }
+.welcome a { color: var(--blue); }

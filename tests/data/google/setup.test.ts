@@ -1,0 +1,112 @@
+import { beforeEach, describe, expect, it } from 'vitest'
+import { findSheetIssues, TABS, toRows } from '../../../src/data/google/schema'
+import { createPortfolioSheet, invite, sheetIdFromUrl } from '../../../src/data/google/setup'
+import { createSheetsRepository } from '../../../src/data/google/sheetsRepository'
+import { AuthRequiredError, PermissionError } from '../../../src/data/repository'
+import { DEMO } from '../../../src/data/demoData'
+import { RuleError } from '../../../src/domain/mutations'
+import { CREATED_ID, fakeGoogle, fakeTokens, SHEET_ID, TOKEN } from './fakeGoogle'
+
+beforeEach(() => localStorage.clear())
+
+describe('sheetIdFromUrl', () => {
+  it('reads the id from the #s= fragment', () => {
+    expect(sheetIdFromUrl('https://example.com/app/#s=abc')).toBe('abc')
+    expect(sheetIdFromUrl('https://example.com/app/?x=1#s=A_b-9')).toBe('A_b-9')
+  })
+
+  it.each([
+    'https://example.com/app/',
+    'https://example.com/app/#',
+    'https://example.com/app/#s=',
+    'https://example.com/app/#s=ab',
+    'https://example.com/app/#s=../etc',
+    'https://example.com/app/#s=abc%20def',
+    'https://example.com/app/#s=abc/def',
+    'https://example.com/app/?s=abc',
+    `https://example.com/app/#s=${'a'.repeat(200)}`,
+    '',
+  ])('reads nothing from %s', (url) => {
+    expect(sheetIdFromUrl(url)).toBeNull()
+  })
+})
+
+describe('createPortfolioSheet', () => {
+  it('creates every tab with its headers in one request and returns the id', async () => {
+    const google = fakeGoogle(DEMO)
+    await expect(createPortfolioSheet(fakeTokens(), google.fetchFn)).resolves.toBe(CREATED_ID)
+    expect(google.calls).toHaveLength(1)
+    expect(google.calls[0]!.authorization).toBe(`Bearer ${TOKEN}`)
+    const headers = toRows(DEMO)
+    for (const tab of TABS) expect(google.rows(tab)[0]).toEqual(headers[tab][0])
+  })
+
+  it('makes a sheet the repository reads cleanly, with initial owners and the exchange rate formula', async () => {
+    const google = fakeGoogle(DEMO)
+    const id = await createPortfolioSheet(fakeTokens(), google.fetchFn)
+    expect(findSheetIssues(google.sheet)).toEqual([])
+    const data = await createSheetsRepository(id, fakeTokens(), google.fetchFn).load()
+    expect(data.owners.map((o) => o.name)).toEqual(['본인', '배우자', '공동'])
+    expect(data.assets).toEqual([])
+    expect(data.loans).toEqual([])
+    expect(data.fx).toBe(1400)
+  })
+
+  it('sends text as literal strings and only the quote as a formula', async () => {
+    const google = fakeGoogle(DEMO)
+    await createPortfolioSheet(fakeTokens(), google.fetchFn)
+    const body = JSON.stringify(google.calls[0]!.body)
+    expect(body).toContain('"stringValue":"본인"')
+    expect(body.match(/formulaValue/g)).toHaveLength(1)
+  })
+
+  it('asks for a login without any request', async () => {
+    const google = fakeGoogle(DEMO)
+    await expect(createPortfolioSheet(fakeTokens(null), google.fetchFn)).rejects.toBeInstanceOf(AuthRequiredError)
+    expect(google.calls).toHaveLength(0)
+  })
+
+  it.each([500, 403, 'offline', 'garbage'] as const)('reports a failure (%s) with a message', async (reply) => {
+    const google = fakeGoogle(DEMO)
+    google.state.fail.create = reply
+    await expect(createPortfolioSheet(fakeTokens(), google.fetchFn)).rejects.toBeInstanceOf(RuleError)
+  })
+})
+
+describe('invite', () => {
+  const APP = 'https://example.com/app/?from=x#s=old'
+
+  it('grants only read access and returns the app link of the sheet', async () => {
+    const google = fakeGoogle(DEMO)
+    const link = await invite(SHEET_ID, '  family@example.com ', fakeTokens(), google.fetchFn, APP)
+    expect(link).toBe(`https://example.com/app/#s=${SHEET_ID}`)
+    expect(google.invited()).toEqual([{ type: 'user', role: 'reader', emailAddress: 'family@example.com' }])
+    expect(google.calls[0]!.url.pathname).toBe(`/drive/v3/files/${SHEET_ID}/permissions`)
+    expect(google.calls[0]!.url.searchParams.get('sendNotificationEmail')).toBe('false')
+  })
+
+  it.each(['', 'family', 'family@example', 'a b@example.com', 'a@@example.com', 'a@example.com,b@example.com'])(
+    'refuses "%s" without any request',
+    async (email) => {
+      const google = fakeGoogle(DEMO)
+      await expect(invite(SHEET_ID, email, fakeTokens(), google.fetchFn, APP)).rejects.toThrow('올바른 Google 계정 이메일')
+      expect(google.calls).toHaveLength(0)
+    },
+  )
+
+  it('explains a rejected address and a missing right', async () => {
+    const google = fakeGoogle(DEMO)
+    google.state.fail.invite = 400
+    await expect(invite(SHEET_ID, 'a@example.com', fakeTokens(), google.fetchFn, APP)).rejects.toThrow('Google 계정')
+    google.state.fail.invite = 403
+    await expect(invite(SHEET_ID, 'a@example.com', fakeTokens(), google.fetchFn, APP)).rejects.toBeInstanceOf(PermissionError)
+  })
+
+  it('drops an expired token and asks for a login', async () => {
+    const google = fakeGoogle(DEMO)
+    google.state.fail.invite = 401
+    const tokens = fakeTokens()
+    await expect(invite(SHEET_ID, 'a@example.com', tokens, google.fetchFn, APP)).rejects.toBeInstanceOf(AuthRequiredError)
+    expect(tokens.peek()).toBeNull()
+  })
+})

@@ -1,6 +1,12 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { cache } from './data/cache'
 import { DEMO } from './data/demoData'
 import { createDemoRepository } from './data/demoRepository'
+import { createTokenProvider, type TokenProvider } from './data/google/auth'
+import { connection, type Connection } from './data/google/connection'
+import { createPicker, type SheetPicker } from './data/google/picker'
+import { createPortfolioSheet, invite, inviteLink, sheetIdFromUrl } from './data/google/setup'
+import { createSheetsRepository } from './data/google/sheetsRepository'
 import type { Repository } from './data/repository'
 import { FormHost } from './forms/FormHost'
 import { CategoryDetail } from './screens/CategoryDetail'
@@ -8,9 +14,12 @@ import { Check } from './screens/Check'
 import { CheckDetail } from './screens/CheckDetail'
 import { EventDetail } from './screens/EventDetail'
 import { GoalDetail } from './screens/GoalDetail'
+import { ConnectionNotice } from './screens/ConnectionNotice'
 import { Home } from './screens/Home'
+import { InstallGuide, isStandalone } from './screens/InstallGuide'
 import { Plan } from './screens/Plan'
-import { Welcome } from './screens/Welcome'
+import { SwitchSheet, Welcome } from './screens/Welcome'
+import type { Account } from './state/account'
 import { useOpenForm } from './state/forms'
 import { routeKey, StoreProvider, useStore, type Route } from './state/store'
 import { ProgressBar } from './ui/ProgressBar'
@@ -41,7 +50,8 @@ function content(nav: Route) {
 
 /** 지금 화면. 화면마다 새 컨테이너를 써서 스크롤과 전환이 처음부터 시작한다. */
 function Screen() {
-  const { nav, previous, motion, back, scope, hidden, excludeHousing, trendRange } = useStore()
+  const store = useStore()
+  const { nav, previous, motion, back, scope, hidden, excludeHousing, trendRange } = store
   const onBlank = useBlankTap(back)
   const main = useRef<HTMLElement>(null)
   const route = routeKey(nav)
@@ -61,6 +71,7 @@ function Screen() {
 
   return (
     <main key={route} ref={main} className={`screen ${motion}`} onClick={previous ? onBlank : undefined}>
+      <ConnectionNotice {...store} fetchedAt={store.data.fetchedAt} />
       {content(nav)}
     </main>
   )
@@ -92,21 +103,173 @@ export function Shell() {
   )
 }
 
-export default function App({ today }: { today?: string }) {
-  const [repository, setRepository] = useState<Repository | null>(null)
+type Session =
+  /** sheetId가 있으면 로그인한 뒤 열 시트 */
+  | { kind: 'welcome'; sheetId?: string }
+  | { kind: 'switch'; linked: string; current: Connection }
+  | { kind: 'demo'; repository: Repository }
+  | { kind: 'sheet'; sheetId: string; repository: Repository; account: Account; guide: boolean }
+
+/** 바깥 서비스. 테스트에서 바꿔 끼운다. */
+export interface Env {
+  clientId?: string
+  apiKey?: string
+  tokens?: TokenProvider
+  fetchFn?: typeof fetch
+  picker?: SheetPicker
+}
+
+function createServices(env: Env) {
+  const clientId = env.clientId ?? (import.meta.env.VITE_GOOGLE_CLIENT_ID as string | undefined) ?? ''
+  const apiKey = env.apiKey ?? (import.meta.env.VITE_GOOGLE_API_KEY as string | undefined) ?? ''
+  return {
+    configured: clientId !== '',
+    // 만들면 로그인 스크립트를 불러오기 시작한다.
+    tokens: env.tokens ?? createTokenProvider({ clientId }),
+    fetchFn: env.fetchFn ?? ((...args: Parameters<typeof fetch>) => fetch(...args)),
+    picker: env.picker ?? createPicker({ clientId, apiKey }),
+  }
+}
+
+type Services = ReturnType<typeof createServices>
+
+/** 홈 화면에 추가해도 연결이 따라가게 주소에 시트를 남긴다. null이면 지운다. */
+function setAddress(sheetId: string | null) {
+  const base = location.pathname + location.search
+  history.replaceState(null, '', sheetId ? `${base}#s=${sheetId}` : base)
+}
+
+/** 시트를 연결하고 그 화면을 만든다. */
+function openSheet({ tokens, fetchFn, picker }: Services, sheetId: string, guide: boolean, logout: () => void): Session {
+  const current = connection.read()
+  const known = current?.sheetId === sheetId ? current : null
+  const role = known?.role ?? 'viewer'
+  connection.save(known ?? { sheetId, role })
+  setAddress(sheetId)
+  const account: Account = {
+    tokens,
+    cached: cache.read(sheetId),
+    role,
+    rememberRole: (next) => connection.setRole(sheetId, next),
+    picker: { prepare: () => picker.prepare(), pick: (token) => picker.pick(sheetId, token) },
+    invite: (email) => invite(sheetId, email, tokens, fetchFn),
+    link: () => inviteLink(location.href, sheetId),
+    logout,
+  }
+  const repository = createSheetsRepository(sheetId, tokens, fetchFn)
+  return { kind: 'sheet', sheetId, repository, account, guide: guide && !isStandalone() }
+}
+
+/** 로그인 없이 보여줄 것이 있으면 시트를, 아니면 로그인부터 받는 첫 화면을 보여준다. */
+function enter(services: Services, sheetId: string, logout: () => void): Session {
+  const ready = services.tokens.peek() !== null || cache.read(sheetId) !== null
+  return ready ? openSheet(services, sheetId, false, logout) : { kind: 'welcome', sheetId }
+}
+
+/** 주소의 링크와 이 기기의 연결로 처음 화면을 정한다. */
+function boot(services: Services, logout: () => void): Session {
+  const linked = sheetIdFromUrl(location.href)
+  const current = connection.read()
+  if (linked && current && linked !== current.sheetId && linked !== current.dismissed) {
+    return { kind: 'switch', linked, current }
+  }
+  const sheetId = current?.sheetId ?? linked
+  return sheetId ? enter(services, sheetId, logout) : { kind: 'welcome' }
+}
+
+export default function App({ today, env = {} }: { today?: string; env?: Env }) {
+  const [services] = useState(() => createServices(env))
+  const { tokens } = services
+
+  const logout = useCallback(() => {
+    tokens.signOut()
+    cache.clear()
+    connection.clear()
+    setAddress(null)
+    setSession({ kind: 'welcome' })
+  }, [tokens])
+
+  const [session, setSession] = useState<Session>(() => boot(services, logout))
   usePress()
+
+  // 열려 있는 화면의 주소에 초대 링크를 넣어도 새로고침되지 않는다.
+  const openId = session.kind === 'sheet' ? session.sheetId : null
+  useEffect(() => {
+    const follow = () => {
+      const linked = sheetIdFromUrl(location.href)
+      if (linked && linked !== openId) setSession(boot(services, logout))
+    }
+    window.addEventListener('hashchange', follow)
+    return () => window.removeEventListener('hashchange', follow)
+  }, [services, logout, openId])
+
+  function view() {
+    switch (session.kind) {
+      case 'welcome': {
+        const { sheetId } = session
+        return (
+          <Welcome
+            key={sheetId ?? 'new'}
+            configured={services.configured}
+            tokens={tokens}
+            invited={sheetId !== undefined}
+            onSignedIn={async () => {
+              let target = sheetId
+              if (!target) {
+                target = await createPortfolioSheet(tokens, services.fetchFn)
+                connection.save({ sheetId: target, role: 'editor' })
+              }
+              setSession(openSheet(services, target, true, logout))
+            }}
+            onDemo={() => setSession({ kind: 'demo', repository: createDemoRepository(DEMO, today) })}
+            onDisconnect={logout}
+          />
+        )
+      }
+      case 'switch': {
+        const { linked, current } = session
+        return (
+          <SwitchSheet
+            onSwitch={() => {
+              cache.clear()
+              connection.save({ sheetId: linked, role: 'viewer' })
+              setAddress(linked)
+              setSession(enter(services, linked, logout))
+            }}
+            onKeep={() => {
+              connection.save({ ...current, dismissed: linked })
+              setAddress(current.sheetId)
+              setSession(enter(services, current.sheetId, logout))
+            }}
+          />
+        )
+      }
+      case 'demo':
+        return (
+          <StoreProvider key="demo" repository={session.repository} today={today} exit={() => setSession(boot(services, logout))}>
+            <FormHost>
+              <Shell />
+            </FormHost>
+          </StoreProvider>
+        )
+      case 'sheet':
+        return (
+          <StoreProvider key={session.sheetId} repository={session.repository} account={session.account} today={today}>
+            {session.guide ? (
+              <InstallGuide onDone={() => setSession({ ...session, guide: false })} />
+            ) : (
+              <FormHost>
+                <Shell />
+              </FormHost>
+            )}
+          </StoreProvider>
+        )
+    }
+  }
 
   return (
     <ToastProvider>
-      {repository ? (
-        <StoreProvider repository={repository} today={today}>
-          <FormHost>
-            <Shell />
-          </FormHost>
-        </StoreProvider>
-      ) : (
-        <Welcome onDemo={() => setRepository(createDemoRepository(DEMO, today))} />
-      )}
+      {view()}
       <ScrollIndicator />
     </ToastProvider>
   )

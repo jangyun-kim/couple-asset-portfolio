@@ -8,14 +8,19 @@ const DRIVE = 'https://www.googleapis.com/drive/v3/files'
 
 export type Rows = unknown[][]
 
-type Kind = 'read' | 'write'
+type Kind = 'read' | 'write' | 'create' | 'invite'
 
 const OFFLINE: Record<Kind, string> = {
   read: '불러오지 못했어요. 네트워크를 확인해 주세요.',
   write: '저장하지 못했어요. 네트워크를 확인하고 다시 시도해 주세요.',
+  create: '시트를 만들지 못했어요. 네트워크를 확인하고 다시 시도해 주세요.',
+  invite: '초대하지 못했어요. 네트워크를 확인하고 다시 시도해 주세요.',
 }
 
 function failure(status: number, kind: Kind): Error {
+  if (kind === 'create' && status === 403) return new PermissionError('시트를 만들 수 없어요. 로그인할 때 파일 접근 권한을 허용했는지 확인해 주세요.')
+  if (kind === 'invite' && status === 400) return new RequestError('이 이메일은 초대할 수 없어요. Google 계정 이메일인지 확인해 주세요.')
+  if (kind === 'invite' && (status === 403 || status === 404)) return new PermissionError('이 시트를 공유할 권한이 없어요.')
   if (kind === 'write' && status === 403) return new PermissionError()
   if (kind === 'read' && (status === 403 || status === 404)) return new SheetAccessError()
   if (kind === 'read' && status === 400) return new SheetDataError('시트의 구성이 앱과 달라 읽지 못했어요. 탭을 지우거나 이름을 바꿨는지 확인해 주세요.')
@@ -25,10 +30,9 @@ function failure(status: number, kind: Kind): Error {
 
 const isRows = (v: unknown): v is Rows => Array.isArray(v) && v.every(Array.isArray)
 
-export function createGoogleApi(sheetId: string, tokens: TokenProvider, fetchFn: typeof fetch) {
-  const id = encodeURIComponent(sheetId)
-
-  async function send(url: string, kind: Kind, body?: unknown): Promise<unknown> {
+/** 로그인 토큰을 붙여 보내고 JSON 응답을 돌려준다. */
+export function googleSender(tokens: TokenProvider, fetchFn: typeof fetch) {
+  return async function send(url: string, kind: Kind, body?: unknown): Promise<unknown> {
     const token = tokens.peek()
     if (!token) throw new AuthRequiredError()
     let response: Response
@@ -53,6 +57,11 @@ export function createGoogleApi(sheetId: string, tokens: TokenProvider, fetchFn:
       throw new RequestError(OFFLINE[kind])
     }
   }
+}
+
+export function createGoogleApi(sheetId: string, tokens: TokenProvider, fetchFn: typeof fetch) {
+  const id = encodeURIComponent(sheetId)
+  const send = googleSender(tokens, fetchFn)
 
   /** 요청한 범위(탭) 순서대로의 행. 응답이 요청한 범위를 모두 담지 않으면 빈 시트로 여기지 않고 실패한다. */
   async function read<T extends string>(tabs: readonly T[], render: 'UNFORMATTED_VALUE' | 'FORMULA'): Promise<Record<T, Rows>> {

@@ -79,9 +79,11 @@ Google 콘솔의 메뉴 이름은 바뀔 수 있습니다. 보이지 않으면 �
 
 ## 7. 확인
 
-사전 테스트 페이지 `https://jangyun-kim.github.io/couple-asset-portfolio/spike/` 를 열어 로그인과 시트 만들기를 시험합니다. 확인할 항목과 기록 칸은 [spike-results.md](spike-results.md)에 있습니다.
+앱 주소를 열어 **시작하기**를 누르고 로그인하면 새 시트가 만들어집니다. **시작하기**가 눌리지 않으면 6번의 저장소 변수를 넣은 뒤 다시 배포했는지 확인합니다.
 
-저장소 변수를 넣지 않고 배포했다면 사전 테스트 페이지의 입력칸에 클라이언트 ID와 API 키를 직접 붙여넣을 수 있습니다. 이 값은 그 기기의 브라우저에만 저장됩니다.
+3번의 동의 화면에 주소를 넣어야 하면 홈페이지는 앱 주소, 개인정보처리방침은 `https://jangyun-kim.github.io/couple-asset-portfolio/privacy.html` 입니다.
+
+본 제작 전에 쓴 사전 테스트 페이지는 배포에 포함되지 않습니다. 필요하면 아래처럼 내 컴퓨터에서 `/spike/`를 열 수 있고, 기록 칸은 [spike-results.md](spike-results.md)에 있습니다.
 
 ## (선택) 내 컴퓨터에서 실행
 
@@ -94,7 +96,7 @@ Google 콘솔의 메뉴 이름은 바뀔 수 있습니다. 보이지 않으면 �
    VITE_GOOGLE_API_KEY=
    ```
 
-4. `npm run dev`를 실행하고 `http://localhost:5173/spike/` 를 엽니다.
+4. `npm run dev`를 실행하고 `http://localhost:5173/` 를 엽니다.
 
 ## 문제가 생기면
 

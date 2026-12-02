@@ -108,6 +108,8 @@ export function createSheetsRepository(
   wait: (ms: number) => Promise<void> = sleep,
 ): Repository {
   const api = createGoogleApi(sheetId, tokens, fetchFn)
+  /** 로그아웃이나 시트 바꾸기로 보관본을 지우면, 그 전에 만든 저장소는 보관본을 다시 쓰지 않는다. */
+  const since = cache.epoch()
   let queue: Promise<unknown> = Promise.resolve()
   /** 끝나지 않은 작업의 수 */
   let waiting = 0
@@ -152,7 +154,7 @@ export function createSheetsRepository(
     }
 
     const saved = { ...next, ...trustedQuotes(next, formulas.quotes), fetchedAt: new Date().toISOString() }
-    cache.write(saved)
+    cache.write(sheetId, saved, since)
     return saved
   }
 
@@ -197,7 +199,7 @@ export function createSheetsRepository(
     load: () =>
       inOrder(async () => {
         const { data } = await read()
-        cache.write(data)
+        cache.write(sheetId, data, since)
         return data
       }),
     apply: (m) => inOrder(() => save(m)),

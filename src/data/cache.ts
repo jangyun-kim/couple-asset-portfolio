@@ -1,8 +1,11 @@
-/** 마지막으로 읽거나 저장한 데이터를 기기에 보관한다. 저장소를 쓸 수 없어도 오류를 내지 않는다. */
+/** 마지막으로 읽거나 저장한 데이터를 시트 id와 함께 기기에 보관한다. 저장소를 쓸 수 없어도 오류를 내지 않는다. */
 import type { Portfolio } from '../domain/types'
 import { findSheetIssues, toRows } from './google/schema'
 
 const KEY = 'fund.cache'
+
+/** 지울 때마다 늘어난다. 지우기 전에 시작한 쪽의 쓰기를 가려낸다. */
+let epoch = 0
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 
@@ -18,23 +21,27 @@ function isPortfolio(v: unknown): v is Portfolio {
 }
 
 export const cache = {
-  read(): Portfolio | null {
+  /** 이 시트의 보관본. 다른 시트의 것이거나 읽을 수 없으면 null. */
+  read(sheetId: string): Portfolio | null {
     try {
       const value: unknown = JSON.parse(localStorage.getItem(KEY) ?? 'null')
-      return isPortfolio(value) ? value : null
+      return isObject(value) && value.sheetId === sheetId && isPortfolio(value.data) ? value.data : null
     } catch {
       return null
     }
   },
-  /** 공간이 없거나 저장할 수 없으면 앞의 내용을 그대로 둔다. */
-  write(p: Portfolio): void {
+  epoch: () => epoch,
+  /** since 뒤에 지웠으면 쓰지 않는다. 공간이 없거나 저장할 수 없으면 앞의 내용을 그대로 둔다. */
+  write(sheetId: string, p: Portfolio, since: number = epoch): void {
+    if (since !== epoch) return
     try {
-      localStorage.setItem(KEY, JSON.stringify(p))
+      localStorage.setItem(KEY, JSON.stringify({ sheetId, data: p }))
     } catch {
       // 보관은 편의 기능이다.
     }
   },
   clear(): void {
+    epoch += 1
     try {
       localStorage.removeItem(KEY)
     } catch {

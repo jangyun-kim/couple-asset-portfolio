@@ -1,13 +1,26 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { AuthRequiredError, type Repository } from '../data/repository'
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from 'react'
+import { login } from '../data/google/auth'
+import { AuthRequiredError, LoginError, SheetAccessError, type Repository } from '../data/repository'
 import { formatWon, localToday } from '../domain/format'
 import type { MetricId } from '../domain/metrics'
 import { RuleError, type Mutation } from '../domain/mutations'
 import type { Category, Portfolio, Scope } from '../domain/types'
 import { displayName } from '../domain/valuation'
+import { ConnectionNotice, LoginPrompt, type Problem } from '../screens/ConnectionNotice'
 import { ProgressBar } from '../ui/ProgressBar'
 import type { TabId } from '../ui/TabBar'
 import { useToast } from '../ui/Toast'
+import type { Account, Role } from './account'
 
 export type Route =
   | { name: 'home' | 'check' | 'plan' }
@@ -24,7 +37,17 @@ export type TrendRange = 3 | 6 | 12
 
 export interface Store {
   data: Portfolio
-  role: 'editor' | 'viewer'
+  /** 오프라인이거나 불러오지 못해 보관본만 보여주는 동안에는 viewer */
+  role: Role
+  /** 실제 시트에 연결했을 때만 있다. */
+  account: Account | undefined
+  /** 체험 중일 때만 있다. 첫 화면으로 돌아간다. */
+  exit: (() => void) | undefined
+  /** 마지막 불러오기가 실패한 이유 */
+  problem: Problem | null
+  online: boolean
+  /** 아직 새로 불러오지 못해 기기에 보관한 데이터를 보여주고 있다. */
+  stale: boolean
   /** YYYY-MM-DD */
   today: string
   scope: Scope
@@ -39,7 +62,7 @@ export interface Store {
   money(v: number): string
   status: 'idle' | 'loading' | 'saving'
   needsAuth: boolean
-  /** 실패하면 reject한다. 알림은 부른 쪽에서 한다. */
+  /** 로그인이 없으면 부른 탭 안에서 로그인 창을 연다. 실패하면 reject한다. 알림은 부른 쪽에서 한다. */
   refresh(): Promise<void>
   /** 앞선 저장이 끝난 뒤 실행한다. 실패하면 reject한다. 알림은 부른 쪽에서 한다. */
   mutate(m: Mutation): Promise<void>
@@ -110,18 +133,43 @@ function restoration(p: Portfolio, target: DeleteTarget, id: string): { name: st
   }
 }
 
+const problemOf = (error: unknown): Problem => ({
+  kind: error instanceof SheetAccessError ? 'access' : 'offline',
+  message: errorMessage(error, '불러오지 못했습니다'),
+})
+
+const subscribeOnline = (changed: () => void) => {
+  window.addEventListener('online', changed)
+  window.addEventListener('offline', changed)
+  return () => {
+    window.removeEventListener('online', changed)
+    window.removeEventListener('offline', changed)
+  }
+}
+
 export type StoreProviderProps = {
   repository: Repository
+  /** 실제 시트일 때. 화면이 살아 있는 동안 같은 객체여야 한다. */
+  account?: Account
+  /** 체험 끝내기 */
+  exit?: () => void
   /** YYYY-MM-DD. 없으면 기기의 오늘 날짜 */
   today?: string
   children: ReactNode
 }
 
-export function StoreProvider({ repository, today, children }: StoreProviderProps) {
+export function StoreProvider({ repository, account, exit, today, children }: StoreProviderProps) {
   const toast = useToast()
-  const [data, setData] = useState<Portfolio | null>(null)
-  const latest = useRef<Portfolio | null>(null)
-  const [role, setRole] = useState<'editor' | 'viewer'>('viewer')
+  const tokens = account?.tokens
+  const [data, setData] = useState<Portfolio | null>(account?.cached ?? null)
+  const latest = useRef<Portfolio | null>(data)
+  const [role, setRole] = useState<Role>(account?.cached ? account.role : 'viewer')
+  const [fresh, setFresh] = useState(false)
+  const [problem, setProblem] = useState<Problem | null>(null)
+  /** 저장 중에 로그인이 만료돼 다시 로그인하기를 기다린다. */
+  const [relogin, setRelogin] = useState<{ resume(): void; cancel(): void } | null>(null)
+  const requesting = useRef<Promise<unknown> | null>(null)
+  const online = useSyncExternalStore(subscribeOnline, () => navigator.onLine)
   const [selected, setScope] = useState<Scope>('all')
   const [hidden, setHidden] = useState(false)
   const [excludeHousing, setExcludeHousing] = useState(false)
@@ -140,6 +188,21 @@ export function StoreProvider({ repository, today, children }: StoreProviderProp
     setData(next)
   }, [])
 
+  /**
+   * 토큰이 없으면 로그인 창을 연다. 팝업이 막히지 않게 탭에서 부른 함수가 기다리기 전에 부른다.
+   * 한 번의 탭에서 여러 번 불러도(실행 취소) 창은 하나다.
+   */
+  const signIn = useCallback((): Promise<unknown> => {
+    if (!tokens || tokens.peek()) return Promise.resolve()
+    if (!requesting.current) {
+      const requested = login(tokens)
+      requested.catch(() => {}) // 실패는 차례가 온 작업이 알린다.
+      requesting.current = requested
+      queueMicrotask(() => (requesting.current = null))
+    }
+    return requesting.current
+  }, [tokens])
+
   /** 저장과 불러오기를 부른 순서대로 하나씩 실행한다. 앞의 실패는 뒤를 막지 않는다. */
   const enqueue = useCallback(<T,>(kind: 'loading' | 'saving', task: () => Promise<T>): Promise<T> => {
     const count = (step: number) => setPending((p) => ({ ...p, [kind]: p[kind] + step }))
@@ -150,7 +213,7 @@ export function StoreProvider({ repository, today, children }: StoreProviderProp
         setNeedsAuth(false)
         return value
       } catch (error) {
-        if (error instanceof AuthRequiredError) setNeedsAuth(true)
+        if (error instanceof AuthRequiredError || (error instanceof LoginError && !tokens?.peek())) setNeedsAuth(true)
         throw error
       } finally {
         count(-1)
@@ -158,21 +221,65 @@ export function StoreProvider({ repository, today, children }: StoreProviderProp
     })
     queue.current = result.catch(() => {})
     return result
-  }, [])
+  }, [tokens])
 
-  const refresh = useCallback(
-    () =>
+  /** 로그인 창을 열지 않고 불러온다. 탭이 아닌 곳에서도 부를 수 있다. */
+  const reload = useCallback(
+    (signedIn?: Promise<unknown>) =>
       enqueue('loading', async () => {
-        const [nextRole, next] = await Promise.all([repository.role(), repository.load()])
-        setRole(nextRole)
-        commit(next)
+        await signedIn
+        try {
+          const [nextRole, next] = await Promise.all([repository.role(), repository.load()])
+          setRole(nextRole)
+          account?.rememberRole(nextRole)
+          commit(next)
+          setFresh(true)
+          setProblem(null)
+        } catch (error) {
+          if (!(error instanceof AuthRequiredError)) setProblem(problemOf(error))
+          throw error
+        }
       }),
-    [repository, enqueue, commit],
+    [repository, account, enqueue, commit],
+  )
+
+  const refresh = useCallback(() => reload(signIn()), [reload, signIn])
+
+  /** 저장한다. 로그인이 만료됐으면 다시 로그인을 받아 같은 변경을 다시 저장한다. 모든 변경은 두 번 해도 같다. */
+  const save = useCallback(
+    async (m: Mutation) => {
+      for (;;) {
+        try {
+          commit(await repository.apply(m))
+          setFresh(true)
+          setProblem(null)
+          return
+        } catch (error) {
+          if (error instanceof SheetAccessError) setProblem(problemOf(error))
+          if (!(error instanceof AuthRequiredError) || !tokens) throw error
+          setNeedsAuth(true)
+          await new Promise<void>((resolve, reject) => {
+            const close = (then: () => void) => () => {
+              setRelogin(null)
+              then()
+            }
+            setRelogin({ resume: close(resolve), cancel: close(() => reject(error)) })
+          })
+        }
+      }
+    },
+    [repository, tokens, commit],
   )
 
   const mutate = useCallback(
-    (m: Mutation) => enqueue('saving', async () => commit(await repository.apply(m))),
-    [repository, enqueue, commit],
+    (m: Mutation) => {
+      const signedIn = signIn()
+      return enqueue('saving', async () => {
+        await signedIn
+        await save(m)
+      })
+    },
+    [signIn, enqueue, save],
   )
 
   const lookupQuote = useMemo(() => repository.lookupQuote?.bind(repository), [repository])
@@ -181,9 +288,11 @@ export function StoreProvider({ repository, today, children }: StoreProviderProp
     async (target: DeleteTarget, id: string) => {
       try {
         // 앞선 저장이 반영된 내용을 되살릴 수 있게, 차례가 왔을 때 읽는다.
+        const signedIn = signIn()
         const removed = await enqueue('saving', async () => {
+          await signedIn
           const found = latest.current && restoration(latest.current, target, id)
-          if (found) commit(await repository.apply({ type: 'delete', target, id }))
+          if (found) await save({ type: 'delete', target, id })
           return found
         })
         if (!removed) return
@@ -197,15 +306,24 @@ export function StoreProvider({ repository, today, children }: StoreProviderProp
         toast(errorMessage(error, '삭제하지 못했습니다'))
       }
     },
-    [repository, enqueue, commit, mutate, toast],
+    [signIn, enqueue, save, mutate, toast],
   )
 
   const load = useCallback(() => {
     setFailed(false)
-    refresh().catch(() => setFailed(true))
-  }, [refresh])
+    reload().catch(() => setFailed(true))
+  }, [reload])
 
   useEffect(load, [load])
+
+  // 다시 연결되면 로그인이 남아 있을 때 새로 불러온다.
+  useEffect(() => {
+    const again = () => {
+      if (tokens?.peek()) reload().catch(() => {})
+    }
+    window.addEventListener('online', again)
+    return () => window.removeEventListener('online', again)
+  }, [tokens, reload])
 
   const go = useCallback((r: Route) => {
     setHistory((h) => {
@@ -222,19 +340,28 @@ export function StoreProvider({ repository, today, children }: StoreProviderProp
     setHistory((h) => (h.stack.length > 1 ? { stack: h.stack.slice(0, -1), motion: 'pop' } : h))
   }, [])
 
+  const link = { account, needsAuth, problem, online, stale: !!account && !fresh, refresh }
+
   if (!data) {
     return (
       <main className="screen">
-        <ProgressBar active={!failed} />
-        {failed ? (
+        <ProgressBar active={!failed || pending.loading > 0} />
+        {!failed ? (
+          <p className="mu">불러오는 중</p>
+        ) : account ? (
+          <>
+            <ConnectionNotice {...link} stale={false} />
+            <button type="button" className="del" onClick={account.logout}>
+              연결 해제
+            </button>
+          </>
+        ) : (
           <div className="card">
-            <p>{needsAuth ? '다시 로그인해 주세요' : '불러오지 못했습니다'}</p>
+            <p>{needsAuth ? '다시 로그인해 주세요' : (problem?.message ?? '불러오지 못했습니다')}</p>
             <button type="button" className="link" onClick={load}>
               다시 시도
             </button>
           </div>
-        ) : (
-          <p className="mu">불러오는 중</p>
         )}
       </main>
     )
@@ -244,9 +371,13 @@ export function StoreProvider({ repository, today, children }: StoreProviderProp
   const scope = data.owners.some((o) => o.id === selected) ? selected : 'all'
   const { stack, motion } = history
 
+  const effectiveRole: Role = account && (problem || !online) ? 'viewer' : role
+
   const store: Store = {
+    ...link,
     data,
-    role,
+    role: effectiveRole,
+    exit,
     today: today ?? localToday(),
     scope,
     setScope,
@@ -258,10 +389,9 @@ export function StoreProvider({ repository, today, children }: StoreProviderProp
     setTrendRange,
     money: (v) => formatWon(v, { hidden }),
     status: pending.saving > 0 ? 'saving' : pending.loading > 0 ? 'loading' : 'idle',
-    needsAuth,
-    refresh,
     mutate,
-    lookupQuote: role === 'editor' ? lookupQuote : undefined,
+    // 로그인이 없으면 조회가 모두 "시세 없음"이 되므로 확인을 보여주지 않는다.
+    lookupQuote: effectiveRole === 'editor' && (!tokens || tokens.peek()) ? lookupQuote : undefined,
     remove,
     nav: stack[stack.length - 1]!,
     tab: stack[0]!.name as TabId,
@@ -271,5 +401,10 @@ export function StoreProvider({ repository, today, children }: StoreProviderProp
     back,
   }
 
-  return <StoreContext.Provider value={store}>{children}</StoreContext.Provider>
+  return (
+    <StoreContext.Provider value={store}>
+      {children}
+      {relogin && <LoginPrompt signIn={signIn} onDone={relogin.resume} onCancel={relogin.cancel} />}
+    </StoreContext.Provider>
+  )
 }

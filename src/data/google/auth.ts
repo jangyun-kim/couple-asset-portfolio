@@ -1,5 +1,7 @@
 /** Google Identity Services의 토큰 방식 로그인. 토큰은 기록(log)하지 않는다. */
 
+import { LoginError } from '../repository'
+
 export const DRIVE_FILE_SCOPE = 'https://www.googleapis.com/auth/drive.file'
 
 const GIS_SCRIPT = 'https://accounts.google.com/gsi/client'
@@ -11,9 +13,22 @@ export interface TokenProvider {
   /** 아직 쓸 수 있는 토큰. 없으면 null. */
   peek(): string | null
   /** 로그인 팝업을 연다. 팝업이 막히지 않게 탭 이벤트 안에서 기다림 없이 부른다. */
-  request(): Promise<string>
+  request(options?: LoginOptions): Promise<string>
   /** 이 기기의 토큰을 지운다. */
   signOut(): void
+}
+
+export interface LoginOptions {
+  /** 계정 고르기 화면을 보여준다. */
+  selectAccount?: boolean
+}
+
+/** request()의 실패를 이유를 화면에 보여줄 수 있는 LoginError로 바꾼다. 탭 안에서 부른다. */
+export function login(tokens: TokenProvider, options?: LoginOptions): Promise<string> {
+  const requested = options ? tokens.request(options) : tokens.request()
+  return requested.catch((error: unknown) => {
+    throw new LoginError(error instanceof Error ? error.message : '로그인하지 못했어요. 다시 시도해 주세요.')
+  })
 }
 
 interface TokenResponse {
@@ -29,7 +44,7 @@ interface OAuth2 {
     scope: string
     callback(response: TokenResponse): void
     error_callback(error: { type?: string }): void
-  }): { requestAccessToken(): void }
+  }): { requestAccessToken(overrides?: { prompt: string }): void }
 }
 
 const oauth2 = (): OAuth2 | undefined => (globalThis as { google?: { accounts?: { oauth2?: OAuth2 } } }).google?.accounts?.oauth2
@@ -104,7 +119,7 @@ export function createTokenProvider({
       }
     },
 
-    request() {
+    request(options) {
       // executor는 바로 실행되므로 requestAccessToken까지 부른 쪽의 탭 안에서 끝난다.
       return new Promise<string>((resolve, reject) => {
         const fail = (message: string) => reject(new Error(message))
@@ -132,7 +147,7 @@ export function createTokenProvider({
               },
               error_callback: (error) => fail(popupMessage(error?.type)),
             })
-            .requestAccessToken()
+            .requestAccessToken(options?.selectAccount ? { prompt: 'select_account' } : undefined)
         } catch {
           fail(popupMessage(undefined))
         }

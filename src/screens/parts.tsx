@@ -6,6 +6,7 @@ import { useOpenForm } from '../state/forms'
 import { useStore, type Route } from '../state/store'
 import { List, Row, RowIcon } from '../ui/List'
 import { Segmented } from '../ui/Segmented'
+import { useToast } from '../ui/Toast'
 import { SwipeRow } from '../ui/SwipeRow'
 import { decimal, dotDate, META, type Kind } from './meta'
 
@@ -212,5 +213,50 @@ export function MetricBar({ width, color }: { width: number; color: string }) {
     <span className="pr" aria-hidden="true">
       <i style={{ width: `${width}%`, background: color }} />
     </span>
+  )
+}
+
+export function PrivacyLink({ className }: { className?: string }) {
+  return (
+    <a className={className} href="./privacy.html" target="_blank" rel="noopener">
+      개인정보처리방침
+    </a>
+  )
+}
+
+/** 연결 링크와 복사, 공유 버튼 */
+export function ShareLink({ link }: { link: string }) {
+  const toast = useToast()
+
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(link)
+      toast('링크를 복사했어요')
+    } catch {
+      toast('복사하지 못했어요. 링크를 길게 눌러 복사해 주세요.')
+    }
+  }
+
+  const share = async () => {
+    try {
+      await navigator.share({ title: '우리 자산', url: link })
+    } catch (error) {
+      // 공유 창을 닫은 것은 알리지 않는다.
+      if (!(error instanceof DOMException && error.name === 'AbortError')) toast('공유하지 못했어요. 링크를 복사해 주세요.')
+    }
+  }
+
+  return (
+    <>
+      <p className="card linktext">{link}</p>
+      <button type="button" className="del blue" onClick={() => void copy()}>
+        링크 복사
+      </button>
+      {typeof navigator.share === 'function' && (
+        <button type="button" className="del blue" onClick={() => void share()}>
+          공유하기
+        </button>
+      )}
+    </>
   )
 }

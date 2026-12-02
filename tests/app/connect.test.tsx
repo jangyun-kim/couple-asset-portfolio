@@ -1,0 +1,423 @@
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import App, { type Env } from '../../src/App'
+import { cache } from '../../src/data/cache'
+import { DEMO } from '../../src/data/demoData'
+import { connection } from '../../src/data/google/connection'
+import { click, dialog, pick, type } from '../screens/helpers'
+import { CREATED_ID, fakeGoogle, fakeTokens, SHEET_ID, TOKEN } from '../data/google/fakeGoogle'
+
+const OTHER = 'fake-other-sheet'
+const ACCESS = '초대받은 Google 계정으로 로그인했는지 확인해 주세요'
+
+function setup({ token = TOKEN as string | null, clientId = '123-fake' } = {}) {
+  const google = fakeGoogle(DEMO)
+  const tokens = fakeTokens(token)
+  const request = vi.spyOn(tokens, 'request')
+  const picker = { prepare: vi.fn(), pick: vi.fn(async () => true) }
+  const env: Env = { clientId, tokens, fetchFn: google.fetchFn, picker }
+  const view = () => render(<App today="2026-12-02" env={env} />)
+  return { google, tokens, request, picker, view }
+}
+
+/** 이 기기에 연결과 마지막 데이터가 남아 있는 상태 */
+function connected(role: 'editor' | 'viewer' = 'editor') {
+  connection.save({ sheetId: SHEET_ID, role })
+  cache.write(SHEET_ID, DEMO)
+}
+
+const tabs = () => screen.findByRole('navigation')
+const plus = () => screen.queryByRole('button', { name: '자산 추가' })
+const tick = () => act(() => new Promise<void>((r) => setTimeout(r, 0)))
+const names = (rows: unknown[][]) => rows.map((r) => r[3])
+
+async function fillCash(name: string) {
+  await click('자산 추가')
+  await pick('종류', '현금')
+  await type('이름', name)
+  await type('금액(만원)', '100')
+}
+
+const save = () => userEvent.click(within(screen.getByRole('dialog', { name: '자산 추가' })).getByRole('button', { name: '저장' }))
+
+beforeEach(() => {
+  localStorage.clear()
+  history.replaceState(null, '', '/')
+})
+afterEach(() => {
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+})
+
+describe('welcome', () => {
+  it('describes the app, links the privacy page and keeps start disabled without a client id', async () => {
+    const { view } = setup({ clientId: '', token: null })
+    view()
+    expect(screen.getByRole('main')).toHaveTextContent('Google 시트')
+    expect(screen.getByRole('link', { name: '개인정보처리방침' })).toHaveAttribute('href', './privacy.html')
+    expect(screen.getByRole('button', { name: '시작하기' })).toBeDisabled()
+    expect(screen.getByRole('main')).toHaveTextContent('Google 연결 설정이 없어')
+    await click('체험하기')
+    expect(await screen.findByText('2억 5,200만원')).toBeInTheDocument()
+  })
+
+  it('leaves the demo from the settings', async () => {
+    const { view } = setup({ token: null })
+    view()
+    await click('체험하기')
+    await tabs()
+    await click('설정')
+    expect(screen.queryByRole('button', { name: '가족 초대' })).toBeNull()
+    expect(screen.queryByRole('button', { name: '로그아웃' })).toBeNull()
+    await click('체험 종료')
+    expect(screen.getByRole('button', { name: '시작하기' })).toBeEnabled()
+  })
+
+  it('asks to log in within the tap, creates the sheet and shows the home screen guide', async () => {
+    const { view, request, google } = setup({ token: null })
+    view()
+    fireEvent.click(screen.getByRole('button', { name: '시작하기' }))
+    expect(request).toHaveBeenCalledTimes(1)
+    expect(await screen.findByRole('heading', { name: '홈 화면에 추가' })).toBeInTheDocument()
+    expect(screen.getByRole('main')).toHaveTextContent('공유')
+    expect(connection.read()).toMatchObject({ sheetId: CREATED_ID })
+    expect(location.hash).toBe(`#s=${CREATED_ID}`)
+    expect(google.rows('owners').map((r) => r[1])).toEqual(['name', '본인', '배우자', '공동'])
+    await click('계속')
+    await tabs()
+    expect(plus()).toBeInTheDocument()
+  })
+
+  it('shows why the login failed', async () => {
+    const { view, request, google } = setup({ token: null })
+    request.mockRejectedValueOnce(new Error('로그인 창이 닫혔어요. 다시 시도해 주세요.'))
+    view()
+    await click('시작하기')
+    expect(await screen.findByText('로그인 창이 닫혔어요. 다시 시도해 주세요.')).toBeInTheDocument()
+    expect(google.calls).toHaveLength(0)
+  })
+})
+
+describe('invite link', () => {
+  it('logs in, loads the sheet and keeps the link in the address', async () => {
+    const { view, request } = setup({ token: null })
+    history.replaceState(null, '', `/#s=${SHEET_ID}`)
+    view()
+    expect(screen.queryByRole('button', { name: '시작하기' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Google로 계속' }))
+    expect(request).toHaveBeenCalledTimes(1)
+    expect(await screen.findByRole('heading', { name: '홈 화면에 추가' })).toBeInTheDocument()
+    await click('계속')
+    await tabs()
+    expect(connection.read()).toMatchObject({ sheetId: SHEET_ID, role: 'editor' })
+    expect(location.hash).toBe(`#s=${SHEET_ID}`)
+  })
+
+  it('follows a link entered into the open page', () => {
+    const { view } = setup({ token: null })
+    view()
+    history.replaceState(null, '', `/#s=${SHEET_ID}`)
+    act(() => void window.dispatchEvent(new HashChangeEvent('hashchange')))
+    expect(screen.getByRole('button', { name: 'Google로 계속' })).toBeInTheDocument()
+  })
+
+  it('ignores a malformed link', () => {
+    const { view } = setup({ token: null })
+    history.replaceState(null, '', '/#s=../etc')
+    view()
+    expect(screen.getByRole('button', { name: '시작하기' })).toBeInTheDocument()
+  })
+
+  it('asks before switching to another sheet', async () => {
+    const { view, google } = setup()
+    connected()
+    history.replaceState(null, '', `/#s=${OTHER}`)
+    view()
+    expect(screen.getByRole('main')).toHaveTextContent('다른 시트')
+    expect(google.calls).toHaveLength(0)
+    expect(connection.read()!.sheetId).toBe(SHEET_ID)
+    await click('새 시트로 바꾸기')
+    await tabs()
+    expect(connection.read()!.sheetId).toBe(OTHER)
+    expect(cache.read(SHEET_ID)).toBeNull()
+    expect(google.calls.some((c) => c.url.pathname.includes(OTHER))).toBe(true)
+  })
+
+  it('can keep the current sheet and does not ask again for that link', async () => {
+    const { view } = setup()
+    connected()
+    history.replaceState(null, '', `/#s=${OTHER}`)
+    const first = view()
+    await click('지금 시트 유지')
+    await tabs()
+    expect(connection.read()!.sheetId).toBe(SHEET_ID)
+    expect(location.hash).toBe(`#s=${SHEET_ID}`)
+    first.unmount()
+    history.replaceState(null, '', `/#s=${OTHER}`)
+    view()
+    await tabs()
+  })
+})
+
+describe('opening a connected app', () => {
+  it('uses the stored sheet without a link and shows the cache with its time before any login', async () => {
+    const { view, request, google } = setup({ token: null })
+    connected()
+    view()
+    await tabs()
+    expect(screen.getByRole('main')).toHaveTextContent(/\d+월 \d+일 \d{2}:\d{2} 기준 저장해 둔 데이터/)
+    expect(request).not.toHaveBeenCalled()
+    expect(google.calls).toHaveLength(0)
+    expect(location.hash).toBe(`#s=${SHEET_ID}`)
+    expect(plus()).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Google로 계속' }))
+    expect(request).toHaveBeenCalledTimes(1)
+    await waitFor(() => expect(screen.getByRole('main')).not.toHaveTextContent('저장해 둔 데이터'))
+  })
+
+  it('shows the cache read only when loading fails, and edits again after a retry', async () => {
+    const { view, google } = setup()
+    connected()
+    google.state.fail.read = 'offline'
+    view()
+    await tabs()
+    expect(await screen.findByText(/지금은 수정할 수 없어요/)).toBeInTheDocument()
+    expect(screen.getByText('2억 5,200만원')).toBeInTheDocument()
+    expect(plus()).toBeNull()
+    expect(screen.queryByRole('button', { name: '명의 편집' })).toBeNull()
+    google.state.fail.read = undefined
+    google.state.fail.role = undefined
+    await click('다시 시도')
+    await waitFor(() => expect(screen.queryByText(/지금은 수정할 수 없어요/)).toBeNull())
+    expect(plus()).toBeInTheDocument()
+  })
+
+  it('is read only while the device is offline', async () => {
+    const { view } = setup({ token: null })
+    connected()
+    const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)
+    view()
+    await tabs()
+    expect(screen.getByRole('main')).toHaveTextContent('지금은 수정할 수 없어요')
+    expect(plus()).toBeNull()
+    online.mockReturnValue(true)
+    act(() => void window.dispatchEvent(new Event('online')))
+    expect(plus()).toBeInTheDocument()
+  })
+
+  it('keeps a viewer read only', async () => {
+    const { view, google } = setup()
+    google.state.canEdit = false
+    connected('viewer')
+    view()
+    await tabs()
+    await tick()
+    expect(plus()).toBeNull()
+    await click('설정')
+    expect(screen.queryByRole('button', { name: '가족 초대' })).toBeNull()
+    expect(screen.getByRole('button', { name: '로그아웃' })).toBeInTheDocument()
+  })
+})
+
+describe('saving with an expired login', () => {
+  it('requests the login within the save tap when there is no token', async () => {
+    const { view, request, google } = setup({ token: null })
+    connected()
+    view()
+    await tabs()
+    await fillCash('새 통장')
+    fireEvent.click(within(dialog()).getByRole('button', { name: '저장' }))
+    expect(request).toHaveBeenCalledTimes(1)
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(names(google.rows('assets')).filter((n) => n === '새 통장')).toHaveLength(1)
+  })
+
+  it('keeps the form open with its input when the login popup fails', async () => {
+    const { view, request } = setup({ token: null })
+    request.mockRejectedValueOnce(new Error('로그인 팝업이 열리지 않았어요.'))
+    connected()
+    view()
+    await tabs()
+    await fillCash('새 통장')
+    await save()
+    expect(await screen.findByText('로그인 팝업이 열리지 않았어요.')).toBeInTheDocument()
+    expect(screen.getByLabelText('이름')).toHaveValue('새 통장')
+  })
+
+  it('offers to log in again and runs the same save once', async () => {
+    const { view, request, google } = setup()
+    connected()
+    view()
+    await tabs()
+    await tick()
+    await fillCash('새 통장')
+    google.state.fail.raw = 401
+    await save()
+    const prompt = await screen.findByRole('dialog', { name: '다시 로그인' })
+    expect(screen.getByLabelText('이름')).toHaveValue('새 통장')
+    expect(request).not.toHaveBeenCalled()
+    google.state.fail.raw = undefined
+    fireEvent.click(within(prompt).getByRole('button', { name: 'Google로 계속' }))
+    expect(request).toHaveBeenCalledTimes(1)
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(names(google.rows('assets')).filter((n) => n === '새 통장')).toHaveLength(1)
+  })
+
+  it('shows a failed re-login in the prompt and keeps the input after cancel', async () => {
+    const { view, request, google } = setup()
+    connected()
+    view()
+    await tabs()
+    await tick()
+    await fillCash('새 통장')
+    google.state.fail.raw = 401
+    await save()
+    const prompt = await screen.findByRole('dialog', { name: '다시 로그인' })
+    request.mockRejectedValueOnce(new Error('로그인 창이 닫혔어요.'))
+    await userEvent.click(within(prompt).getByRole('button', { name: 'Google로 계속' }))
+    expect(within(prompt).getByText('로그인 창이 닫혔어요.')).toBeInTheDocument()
+    await userEvent.click(within(prompt).getByRole('button', { name: '취소' }))
+    expect(screen.queryByRole('dialog', { name: '다시 로그인' })).toBeNull()
+    expect(screen.getByLabelText('이름')).toHaveValue('새 통장')
+  })
+})
+
+describe('other edits without a login', () => {
+  it('keeps a typed owner name when the login popup fails', async () => {
+    const { view, request } = setup({ token: null })
+    connected()
+    view()
+    await tabs()
+    await click('명의 편집')
+    request.mockRejectedValueOnce(new Error('로그인 창이 닫혔어요.'))
+    await type('이름 1', '새 이름')
+    await userEvent.tab()
+    expect(await screen.findByText('로그인 창이 닫혔어요.')).toBeInTheDocument()
+    expect(screen.getByLabelText('이름 1')).toHaveValue('새 이름')
+  })
+
+  it('does not report a price lookup as missing before the login', async () => {
+    const { view } = setup({ token: null })
+    connected()
+    view()
+    await tabs()
+    await click('자산 추가')
+    await type('종목코드', '005930')
+    await act(() => new Promise<void>((r) => setTimeout(r, 700)))
+    expect(dialog()).not.toHaveTextContent('시세를 확인하는 중')
+    expect(dialog()).not.toHaveTextContent('조회된 종목')
+    expect(dialog()).not.toHaveTextContent('코드와 구분을 확인해 주세요. 그대로')
+  })
+})
+
+describe('sheet access', () => {
+  it('explains it, lets the file be picked and retries', async () => {
+    const { view, google, picker } = setup()
+    connection.save({ sheetId: SHEET_ID, role: 'viewer' })
+    google.state.fail.read = 403
+    view()
+    expect(await screen.findByText(new RegExp(ACCESS))).toBeInTheDocument()
+    expect(picker.prepare).toHaveBeenCalled()
+    picker.pick.mockImplementationOnce(async () => {
+      google.state.fail.read = undefined
+      return true
+    })
+    await click('파일 선택')
+    expect(picker.pick).toHaveBeenCalledWith(SHEET_ID, TOKEN)
+    await tabs()
+    expect(screen.queryByText(new RegExp(ACCESS))).toBeNull()
+  })
+
+  it('can log in with another account', async () => {
+    const { view, google, request, tokens } = setup()
+    connected()
+    google.state.fail.read = 404
+    view()
+    expect(await screen.findByText(new RegExp(ACCESS))).toBeInTheDocument()
+    const signOut = vi.spyOn(tokens, 'signOut')
+    google.state.fail.read = undefined
+    fireEvent.click(screen.getByRole('button', { name: '다른 계정으로 로그인' }))
+    expect(signOut).toHaveBeenCalled()
+    expect(request).toHaveBeenCalledWith({ selectAccount: true })
+    await waitFor(() => expect(screen.queryByText(new RegExp(ACCESS))).toBeNull())
+  })
+
+  it('can disconnect from a sheet that cannot be opened', async () => {
+    const { view, google } = setup()
+    connection.save({ sheetId: SHEET_ID, role: 'viewer' })
+    google.state.fail.read = 403
+    view()
+    await screen.findByText(new RegExp(ACCESS))
+    await click('연결 해제')
+    expect(screen.getByRole('button', { name: '시작하기' })).toBeInTheDocument()
+    expect(connection.read()).toBeNull()
+  })
+})
+
+describe('logout', () => {
+  it('removes the token, the cache and the stored sheet', async () => {
+    const { view, tokens } = setup()
+    connected()
+    view()
+    await tabs()
+    await tick()
+    await click('설정')
+    await click('로그아웃')
+    await click('로그아웃하기')
+    expect(screen.getByRole('button', { name: '시작하기' })).toBeInTheDocument()
+    expect(cache.read(SHEET_ID)).toBeNull()
+    expect(connection.read()).toBeNull()
+    expect(tokens.peek()).toBeNull()
+    expect(location.hash).toBe('')
+  })
+})
+
+describe('family invite', () => {
+  async function openInvite() {
+    const context = setup()
+    connected()
+    context.view()
+    await tabs()
+    await tick()
+    await click('설정')
+    await click('가족 초대')
+    return context
+  }
+
+  it('refuses a wrong address', async () => {
+    const { google } = await openInvite()
+    await type('Google 계정 이메일', 'family')
+    await click('보기 권한 주기')
+    expect(screen.getByText(/올바른 Google 계정 이메일/)).toBeInTheDocument()
+    expect(google.invited()).toEqual([])
+  })
+
+  it('grants read access and offers to copy and share the link', async () => {
+    const share = vi.fn(async () => {})
+    const writeText = vi.fn(async () => {})
+    const { google } = await openInvite()
+    Object.defineProperty(navigator, 'share', { value: share, configurable: true })
+    await type('Google 계정 이메일', 'family@example.com')
+    await click('보기 권한 주기')
+    const link = `${location.origin}/#s=${SHEET_ID}`
+    expect(await screen.findByText(link)).toBeInTheDocument()
+    expect(google.invited()).toEqual([{ type: 'user', role: 'reader', emailAddress: 'family@example.com' }])
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+    fireEvent.click(screen.getByRole('button', { name: '링크 복사' }))
+    expect(writeText).toHaveBeenCalledWith(link)
+    await screen.findByText('링크를 복사했어요')
+    fireEvent.click(screen.getByRole('button', { name: '공유하기' }))
+    expect(share).toHaveBeenCalledWith(expect.objectContaining({ url: link }))
+    Reflect.deleteProperty(navigator, 'share')
+  })
+
+  it('requests a login within the tap when there is no token', async () => {
+    const { request, tokens, google } = await openInvite()
+    tokens.signOut()
+    await type('Google 계정 이메일', 'family@example.com')
+    fireEvent.click(screen.getByRole('button', { name: '보기 권한 주기' }))
+    expect(request).toHaveBeenCalledTimes(1)
+    await waitFor(() => expect(google.invited()).toHaveLength(1))
+  })
+})

@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { MenuSheet } from '../forms/MenuSheet'
 import { events } from '../domain/events'
 import { monthChange, trend } from '../domain/trend'
 import type { Category, Portfolio, Scope } from '../domain/types'
@@ -33,7 +34,10 @@ export function Home() {
     <>
       <div className="nav">
         <span className="mu">{asOf(data.fetchedAt)}</span>
-        <HideButton />
+        <span className="actions">
+          <HideButton />
+          <SettingsEntry />
+        </span>
       </div>
       <h1>우리 자산</h1>
       <SearchBar value={query} onChange={setQuery} />
@@ -51,6 +55,21 @@ export function Home() {
           <Refresh />
         </>
       )}
+    </>
+  )
+}
+
+/** 로그아웃, 가족 초대, 체험 종료 */
+function SettingsEntry() {
+  const { account, exit } = useStore()
+  const [open, setOpen] = useState(false)
+  if (!account && !exit) return null
+  return (
+    <>
+      <button type="button" className="link" onClick={() => setOpen(true)}>
+        설정
+      </button>
+      {open && <MenuSheet onClose={() => setOpen(false)} />}
     </>
   )
 }

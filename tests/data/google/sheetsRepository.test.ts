@@ -33,6 +33,32 @@ const ids = (rows: unknown[][]) => rows.slice(1).map((r) => r[0])
 
 beforeEach(() => localStorage.clear())
 
+describe('cache after logout', () => {
+  it('is not rewritten by a load that was in flight when the cache was cleared', async () => {
+    const { repo } = setup()
+    const loading = repo.load()
+    cache.clear()
+    await loading
+    expect(cache.read(SHEET_ID)).toBeNull()
+  })
+
+  it('is not rewritten by a save or a later call of the same repository', async () => {
+    const { repo } = setup()
+    const saving = repo.apply({ type: 'saveAsset', asset: NEW })
+    cache.clear()
+    await saving
+    await repo.load()
+    expect(cache.read(SHEET_ID)).toBeNull()
+  })
+
+  it('belongs to one sheet', async () => {
+    const { repo } = setup()
+    await repo.load()
+    expect(cache.read(SHEET_ID)).not.toBeNull()
+    expect(cache.read('another-sheet')).toBeNull()
+  })
+})
+
 describe('load', () => {
   it('reads every tab unformatted with the token', async () => {
     const { google, repo } = setup()
@@ -58,7 +84,7 @@ describe('load', () => {
   it('caches what it loaded', async () => {
     const { repo } = setup()
     const data = await repo.load()
-    expect(cache.read()).toEqual(data)
+    expect(cache.read(SHEET_ID)).toEqual(data)
   })
 
   it('ignores a quote whose formula belongs to another ticker', async () => {
@@ -94,7 +120,7 @@ describe('load', () => {
     expect(error).not.toBeInstanceOf(AuthRequiredError)
     expect(error.message).toMatch(/[가-힣]/)
     expect(tokens.token).toBe(TOKEN)
-    expect(cache.read()).toBeNull()
+    expect(cache.read(SHEET_ID)).toBeNull()
   })
 
   it.each(['offline', 'garbage', 500, 429, 400] as const)('rejects in Korean and keeps the cache when reading fails (%s)', async (reply) => {
@@ -105,7 +131,7 @@ describe('load', () => {
     expect(error).toBeInstanceOf(RuleError)
     expect(error.message).toMatch(/[가-힣]/)
     expect(error.message).not.toContain(TOKEN)
-    expect(cache.read()).toEqual(before)
+    expect(cache.read(SHEET_ID)).toEqual(before)
   })
 
   it.each(['{}', '{"valueRanges":[]}', 'null'])('refuses a response that does not cover every tab: %s', async (body) => {
@@ -149,7 +175,7 @@ describe('apply', () => {
     google.state.canEdit = false
     await expect(repo.apply({ type: 'saveAsset', asset: NEW })).rejects.toBeInstanceOf(PermissionError)
     expect(google.writes()).toEqual([])
-    expect(cache.read()).toBeNull()
+    expect(cache.read(SHEET_ID)).toBeNull()
   })
 
   it('writes only the changed tab, as RAW, in one request', async () => {
@@ -164,7 +190,7 @@ describe('apply', () => {
     expect(write!.body!.valueInputOption).toBe('RAW')
     expect(google.written()).toEqual(['assets'])
     expect(google.rows('assets').at(-1)).toContain('=IMPORTXML("x")')
-    expect(cache.read()).toEqual(next)
+    expect(cache.read(SHEET_ID)).toEqual(next)
   })
 
   it('reads the latest data before changing it', async () => {
@@ -196,7 +222,7 @@ describe('apply', () => {
   it('does not let an earlier load put old data back into the cache', async () => {
     const { repo } = setup()
     const [, saved] = await Promise.all([repo.load(), repo.apply({ type: 'saveAsset', asset: NEW })])
-    expect(cache.read()).toEqual(saved)
+    expect(cache.read(SHEET_ID)).toEqual(saved)
   })
 
   it('blanks the former last row after a delete', async () => {
@@ -248,7 +274,7 @@ describe('apply', () => {
     expect(error.message).toContain('assets')
     expect(error.message).toContain('6행')
     expect(google.writes()).toEqual([])
-    expect(cache.read()).toBeNull()
+    expect(cache.read(SHEET_ID)).toBeNull()
   })
 
   it('refuses everything when any of the tabs to write has an issue', async () => {
@@ -364,7 +390,7 @@ describe('apply', () => {
     expect(error).toBeInstanceOf(type)
     if (reply === 403) expect(error).not.toBeInstanceOf(AuthRequiredError)
     expect(error.message).toMatch(reply === 401 ? /.*/ : /[가-힣]/)
-    expect(cache.read()).toEqual(before)
+    expect(cache.read(SHEET_ID)).toEqual(before)
     expect(google.writes().map((c) => c.body!.valueInputOption)).toEqual(['RAW'])
   })
 
@@ -427,7 +453,7 @@ describe('apply and quotes', () => {
     const next = await repo.apply({ type: 'saveAsset', asset: hynix })
     expect(next.assets[0]).toEqual(hynix)
     expect(next.quotes).not.toHaveProperty('asset-samsung')
-    expect(cache.read()).toEqual(next)
+    expect(cache.read(SHEET_ID)).toEqual(next)
     expect((await repo.load()).quotes).not.toHaveProperty('asset-samsung')
 
     google.state.fail = {}

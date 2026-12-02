@@ -57,6 +57,11 @@ export class SheetDataError extends RuleError {
   }
 }
 
+/** 로그인 창에서 로그인을 마치지 못했다. message는 로그인 쪽이 알려준 이유다. */
+export class LoginError extends RuleError {
+  override name = 'LoginError'
+}
+
 /** 네트워크나 Google 서버 문제로 요청을 마치지 못했다. */
 export class RequestError extends RuleError {
   override name = 'RequestError'

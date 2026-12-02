@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>우리 자산 개인정보처리방침</title>
+    <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+    <style>
+      :root { color-scheme: light dark; }
+      body {
+        font: 16px/1.6 -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+        max-width: 640px;
+        margin: 0 auto;
+        padding: max(16px, env(safe-area-inset-top)) 16px max(32px, env(safe-area-inset-bottom));
+        word-break: keep-all;
+        overflow-wrap: anywhere;
+      }
+      h1 { font-size: 24px; }
+      h2 { font-size: 18px; margin-top: 28px; }
+    </style>
+  </head>
+  <body>
+    <h1>우리 자산 개인정보처리방침</h1>
+    <p>
+      우리 자산은 주식, 예·적금, 전세자금, 현금, 대출 등의 자산을 정리해 비중과 흐름을 보는 웹 앱입니다. 이 문서는 앱이
+      어떤 데이터를 어디에 저장하고 어떻게 쓰는지 설명합니다.
+    </p>
+
+    <h2>서버와 분석 도구</h2>
+    <p>
+      이 앱에는 자체 서버와 데이터베이스가 없고, 분석 도구나 광고, 추적 쿠키를 쓰지 않습니다. 앱 파일은 GitHub Pages에서
+      제공되며, 접속 기록은 GitHub의 개인정보처리방침에 따라 GitHub가 처리할 수 있습니다. 앱을 만든 사람은 여러분의 자산
+      데이터를 받지 않습니다.
+    </p>
+
+    <h2>저장하는 데이터와 위치</h2>
+    <ul>
+      <li>
+        <strong>내 Google 시트:</strong> 앱에 입력한 명의, 자산, 대출, 목표, 일정, 설정, 월별 순자산 기록은 로그인한
+        사용자의 Google 드라이브에 만든 시트에 저장됩니다.
+      </li>
+      <li>
+        <strong>사용하는 기기의 브라우저:</strong> 마지막으로 읽은 데이터의 보관본, 연결한 시트의 식별자와 권한, 약 1시간
+        동안 유효한 Google 로그인 토큰을 저장합니다.
+      </li>
+      <li><strong>체험하기:</strong> 가짜 예시 데이터만 쓰며 저장하지 않습니다.</li>
+    </ul>
+
+    <h2>Google 계정 권한</h2>
+    <p>
+      앱이 요청하는 권한은 <code>https://www.googleapis.com/auth/drive.file</code> 하나입니다. 이 권한으로는 앱이 만든
+      파일과 사용자가 파일 선택기에서 직접 고른 파일만 다룰 수 있고, 드라이브의 다른 파일은 볼 수 없습니다. 앱은 이 권한을
+      다음에만 씁니다.
+    </p>
+    <ul>
+      <li>자산 데이터를 담을 시트를 만들고, 읽고, 저장하기</li>
+      <li>가족 초대를 할 때 사용자가 입력한 Google 계정에 그 시트의 보기 권한 주기</li>
+      <li>연결한 시트를 수정할 수 있는지 확인하기</li>
+    </ul>
+    <p>
+      Google 로그인과 파일 선택기를 쓰기 위해 Google의 스크립트를 불러옵니다. Google에서 받은 데이터는 위의 기능을
+      제공하는 데에만 쓰고, 제3자에게 보내거나 판매하거나 광고에 쓰지 않으며, 사람이 열람하지 않습니다.
+    </p>
+
+    <h2>주식 시세</h2>
+    <p>
+      주가와 환율은 시트의 <code>GOOGLEFINANCE</code> 함수로 계산합니다. 이를 위해 앱은 입력한 종목코드나 티커가 든 식을
+      여러분의 시트에 씁니다. 저장하기 전에 종목을 확인할 때는 시트의 숨긴 탭에 식을 잠깐 쓰고 지웁니다.
+    </p>
+
+    <h2>가족과의 공유</h2>
+    <p>
+      가족 초대를 하면 초대한 계정은 시트의 모든 내용을 볼 수 있습니다. 공유는 Google 드라이브에서 그 시트의 공유 설정을
+      열어 언제든 끊을 수 있습니다.
+    </p>
+
+    <h2>데이터 삭제와 권한 해제</h2>
+    <ul>
+      <li><strong>기기의 데이터:</strong> 앱의 설정에서 로그아웃하면 로그인 토큰, 보관본, 시트 연결이 지워집니다.</li>
+      <li><strong>시트의 데이터:</strong> Google 드라이브에서 시트를 삭제하고 휴지통을 비우면 지워집니다.</li>
+      <li>
+        <strong>앱의 접근 권한:</strong>
+        <a href="https://myaccount.google.com/permissions">Google 계정의 연결된 앱 관리</a>
+        (https://myaccount.google.com/permissions)에서 해제할 수 있습니다.
+      </li>
+    </ul>
+
+    <h2>문의</h2>
+    <p>
+      문의는 GitHub 저장소의 이슈로 남겨 주세요:
+      <a href="https://github.com/jangyun-kim/couple-asset-portfolio/issues">https://github.com/jangyun-kim/couple-asset-portfolio/issues</a>.
+      이슈는 누구나 볼 수 있으므로 개인정보나 자산 내용은 적지 마세요.
+    </p>
+    <p>시행일: 2026년 12월 2일</p>
+
+    <p><a href="./">앱으로 가기</a></p>
+  </body>
+</html>

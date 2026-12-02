@@ -1,7 +1,7 @@
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
-import App, { Shell } from '../../src/App'
+import { Shell } from '../../src/App'
 import { DEMO } from '../../src/data/demoData'
 import { createDemoRepository } from '../../src/data/demoRepository'
 import type { Repository } from '../../src/data/repository'
@@ -26,16 +26,6 @@ async function open(repository: Repository = createDemoRepository(DEMO, '2026-12
 const click = (name: string | RegExp) => userEvent.click(screen.getByRole('button', { name }))
 const main = () => screen.getByRole('main')
 const tab = () => within(screen.getByRole('navigation')).getByRole('button', { current: 'page' })
-
-describe('welcome', () => {
-  it('offers only the demo for now', async () => {
-    render(<App today="2026-12-02" />)
-    expect(screen.getByRole('button', { name: /시작하기/ })).toBeDisabled()
-    expect(screen.getByRole('button', { name: /시작하기/ })).toHaveTextContent('준비 중')
-    await click('체험하기')
-    expect(await screen.findByText('2억 5,200만원')).toBeInTheDocument()
-  })
-})
 
 describe('home', () => {
   it('shows net worth, change and sections in spec order', async () => {

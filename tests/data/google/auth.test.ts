@@ -41,6 +41,17 @@ afterEach(() => {
 })
 
 describe('token provider', () => {
+  it('can ask GIS to show the account chooser', () => {
+    const prompts: unknown[] = []
+    vi.stubGlobal('google', {
+      accounts: { oauth2: { initTokenClient: () => ({ requestAccessToken: (o?: unknown) => prompts.push(o) }) } },
+    })
+    const tokens = create()
+    void tokens.request()
+    void tokens.request({ selectAccount: true })
+    expect(prompts).toEqual([undefined, { prompt: 'select_account' }])
+  })
+
   it('asks GIS before returning, with only the drive.file scope', async () => {
     const tokens = create()
     const pending = tokens.request()

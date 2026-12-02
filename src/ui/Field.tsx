@@ -4,7 +4,7 @@ export type FieldProps = {
   label: string
   value: string
   onChange: (value: string) => void
-  type?: 'text' | 'decimal' | 'date' | 'month'
+  type?: 'text' | 'decimal' | 'date' | 'month' | 'email'
   error?: string
 }
 
@@ -21,6 +21,8 @@ export function Field({ label, value, onChange, type = 'text', error }: FieldPro
           value={value}
           placeholder=" "
           autoComplete="off"
+          autoCapitalize={type === 'email' ? 'none' : undefined}
+          spellCheck={type === 'email' ? false : undefined}
           aria-invalid={error ? true : undefined}
           aria-describedby={error ? `${id}e` : undefined}
           onChange={(e) => onChange(e.target.value)}

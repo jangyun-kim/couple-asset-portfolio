@@ -9,11 +9,11 @@ beforeEach(() => {
 
 describe('cache', () => {
   it('keeps the last portfolio until cleared', () => {
-    expect(cache.read()).toBeNull()
-    cache.write(DEMO)
-    expect(cache.read()).toEqual(DEMO)
+    expect(cache.read('sheet')).toBeNull()
+    cache.write('sheet', DEMO)
+    expect(cache.read('sheet')).toEqual(DEMO)
     cache.clear()
-    expect(cache.read()).toBeNull()
+    expect(cache.read('sheet')).toBeNull()
   })
 
   it.each([
@@ -29,25 +29,39 @@ describe('cache', () => {
     JSON.stringify({ ...DEMO, fx: 'x' }),
     JSON.stringify({ ...DEMO, fetchedAt: 1 }),
   ])('reads corrupt data as nothing: %.40s', (raw) => {
-    cache.write(DEMO)
+    cache.write('sheet', DEMO)
     const key = localStorage.key(0)!
-    localStorage.setItem(key, raw)
-    expect(cache.read()).toBeNull()
+    localStorage.setItem(key, raw === 'not json' ? raw : `{"sheetId":"sheet","data":${raw}}`)
+    expect(cache.read('sheet')).toBeNull()
+  })
+
+  it('shows nothing for another sheet', () => {
+    cache.write('sheet', DEMO)
+    expect(cache.read('other')).toBeNull()
+  })
+
+  it('ignores a write from before the last clear', () => {
+    const since = cache.epoch()
+    cache.clear()
+    cache.write('sheet', DEMO, since)
+    expect(cache.read('sheet')).toBeNull()
+    cache.write('sheet', DEMO, cache.epoch())
+    expect(cache.read('sheet')).toEqual(DEMO)
   })
 
   it('tolerates a full or unavailable storage', () => {
-    cache.write(DEMO)
+    cache.write('sheet', DEMO)
     vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
       throw new DOMException('full', 'QuotaExceededError')
     })
-    expect(() => cache.write({ ...DEMO, fx: 1 })).not.toThrow()
-    expect(cache.read()).toEqual(DEMO)
+    expect(() => cache.write('sheet', { ...DEMO, fx: 1 })).not.toThrow()
+    expect(cache.read('sheet')).toEqual(DEMO)
     for (const method of ['getItem', 'removeItem'] as const) {
       vi.spyOn(Storage.prototype, method).mockImplementation(() => {
         throw new DOMException('denied', 'SecurityError')
       })
     }
-    expect(cache.read()).toBeNull()
+    expect(cache.read('sheet')).toBeNull()
     expect(() => cache.clear()).not.toThrow()
   })
 })

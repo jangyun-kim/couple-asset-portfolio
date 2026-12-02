@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react'
+import { LoginError } from '../data/repository'
 import { errorMessage, useStore } from '../state/store'
 import { Field } from '../ui/Field'
 import { List } from '../ui/List'
@@ -38,6 +39,8 @@ export function OwnerEditor({ onClose }: { onClose(): void }) {
       toast('이름을 바꿨습니다')
     } catch (error) {
       toast(errorMessage(error, '저장하지 못했습니다'))
+      // 로그인하지 못했으면 입력한 이름을 두고, 다시 벗어날 때 저장한다.
+      if (error instanceof LoginError) return void sending.current.delete(id)
     }
     sending.current.delete(id)
     // 저장하는 동안 더 입력했으면 남겨 둔다.

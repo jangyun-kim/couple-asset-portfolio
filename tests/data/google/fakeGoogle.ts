@@ -13,6 +13,13 @@ export interface Call {
   authorization: string | undefined
 }
 
+export const CREATED_ID = 'fake-created-sheet-id'
+
+interface CreatedSheet {
+  properties: { title: string }
+  data: { rowData: { values: { userEnteredValue?: Record<string, unknown> }[] }[] }[]
+}
+
 type Reply = number | 'offline' | 'garbage'
 
 const blank = (v: unknown) => v === undefined || v === null || v === ''
@@ -59,11 +66,12 @@ function evaluate(cell: unknown): unknown {
 export function fakeGoogle(seed: Portfolio) {
   const sheet = structuredClone(toRows(seed)) as Record<Tab, unknown[][]> & { [SCRATCH]?: unknown[][] }
   const added: { title: string; hidden?: boolean }[] = []
+  const invited: unknown[] = []
   const calls: Call[] = []
   const state = {
     canEdit: true as boolean | undefined,
     /** 요청 종류별로 정상 응답 대신 돌려줄 것 */
-    fail: {} as { read?: Reply; role?: Reply; raw?: Reply; formula?: Reply; add?: Reply },
+    fail: {} as { read?: Reply; role?: Reply; raw?: Reply; formula?: Reply; add?: Reply; create?: Reply; invite?: Reply },
     /** 시세 확인 탭을 값으로 읽을 때 계산 중으로 답할 횟수 */
     loading: 0,
   }
@@ -77,7 +85,11 @@ export function fakeGoogle(seed: Portfolio) {
     calls.push({ method, url, body, authorization: (init.headers as Record<string, string> | undefined)?.Authorization })
 
     const adding = url.pathname.endsWith(':batchUpdate') && !url.pathname.endsWith('values:batchUpdate')
-    const kind = adding
+    const kind = url.pathname === '/v4/spreadsheets'
+      ? 'create'
+      : url.pathname.endsWith('/permissions')
+      ? 'invite'
+      : adding
       ? 'add'
       : url.hostname === 'www.googleapis.com' ? 'role' : method === 'GET' ? 'read' : body.valueInputOption === 'RAW' ? 'raw' : 'formula'
     const failure = state.fail[kind]
@@ -85,6 +97,20 @@ export function fakeGoogle(seed: Portfolio) {
     if (failure === 'garbage') return new Response('<html>', { status: 200 })
     if (failure !== undefined) return respond(failure, { error: { code: failure } })
 
+    if (kind === 'invite') {
+      invited.push(body)
+      return respond(200, { id: 'permission-1' })
+    }
+    if (kind === 'create') {
+      // 만든 파일의 칸을 그대로 시트로 삼는다.
+      for (const tab of TABS) delete (sheet as Partial<typeof sheet>)[tab]
+      for (const { properties, data } of (body as unknown as { sheets: CreatedSheet[] }).sheets) {
+        sheet[properties.title as Tab] = data[0]!.rowData.map((row) =>
+          row.values.map((cell) => Object.values(cell.userEnteredValue ?? {})[0] ?? ''),
+        )
+      }
+      return respond(200, { spreadsheetId: CREATED_ID })
+    }
     if (kind === 'role') return respond(200, state.canEdit === undefined ? {} : { capabilities: { canEdit: state.canEdit } })
     if (kind === 'add') {
       const { title, hidden } = body.requests[0].addSheet.properties
@@ -134,6 +160,7 @@ export function fakeGoogle(seed: Portfolio) {
     written,
     rows: (tab: Tab) => trim(sheet[tab]),
     added: () => added,
+    invited: () => invited,
     scratch: () => trim(sheet[SCRATCH] ?? []),
   }
 }
@@ -144,7 +171,10 @@ export function fakeTokens(initial: string | null = TOKEN): TokenProvider & { to
     peek() {
       return this.token
     },
-    request: async () => TOKEN,
+    async request() {
+      this.token = TOKEN
+      return TOKEN
+    },
     signOut() {
       this.token = null
     },
