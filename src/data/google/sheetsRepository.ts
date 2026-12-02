@@ -17,6 +17,9 @@ import { findSheetIssues, fromRows, quoteRows, TABS, toRows, type SheetIssue, ty
 /** 앱이 RAW로 쓰는 탭 */
 const DATA_TABS = TABS.filter((tab) => tab !== 'snapshots' && tab !== 'quotes')
 
+/** 식까지 읽는 탭 */
+const FORMULA_TABS = [...DATA_TABS, 'quotes'] as const
+
 /** 명의가 쓰이는지 확인하는 데 필요한 탭. 읽지 못한 행이 있으면 지워도 되는지 알 수 없다. */
 const OWNER_USERS: readonly Tab[] = ['assets', 'loans', 'goals', 'schedules']
 
@@ -59,6 +62,18 @@ function padded(rows: Rows, length: number): Rows {
   return [...rows, ...Array.from({ length: Math.max(0, length - rows.length) }, blank)]
 }
 
+/**
+ * 손으로 넣은 식이 있는 칸. 다시 쓰면 식이 계산값으로 바뀐다.
+ * RAW로 저장한 '='로 시작하는 글은 두 방식으로 똑같이 읽히므로 식이 아니다.
+ */
+function typedFormulas(tab: Tab, values: Rows, formulas: Rows): SheetIssue[] {
+  return formulas.flatMap((row, r) =>
+    row.some((cell, c) => typeof cell === 'string' && cell.startsWith('=') && cell !== values[r]?.[c])
+      ? [{ tab, row: r + 1, reason: '직접 넣은 식이 있어요.' }]
+      : [],
+  )
+}
+
 const refusal = ({ tab, row, reason }: SheetIssue) =>
   new SheetDataError(`시트의 ${tab} 탭 ${row}행을 확인해 주세요. ${reason} 내용이 지워지지 않게 저장하지 않았어요.`, tab, row)
 
@@ -77,9 +92,9 @@ export function createSheetsRepository(sheetId: string, tokens: TokenProvider, f
   let queue: Promise<unknown> = Promise.resolve()
 
   async function read() {
-    const [rows, formulas] = await Promise.all([api.readValues(), api.readQuoteFormulas()])
+    const [rows, formulas] = await Promise.all([api.readValues(), api.readFormulas(FORMULA_TABS)])
     const data = fromRows(rows, new Date().toISOString())
-    return { rows, formulas, data: { ...data, ...trustedQuotes(data, formulas) } }
+    return { rows, formulas, data: { ...data, ...trustedQuotes(data, formulas.quotes) } }
   }
 
   const role = async () => ((await api.canEdit()) ? 'editor' : 'viewer')
@@ -94,7 +109,7 @@ export function createSheetsRepository(sheetId: string, tokens: TokenProvider, f
 
     const issues = findSheetIssues(rows)
     const guarded: readonly Tab[] = m.type === 'delete' && m.target === 'owner' ? [...changed, ...OWNER_USERS] : changed
-    const issue = issues.find((i) => guarded.includes(i.tab))
+    const issue = issues.find((i) => guarded.includes(i.tab)) ?? changed.flatMap((tab) => typedFormulas(tab, rows[tab], formulas[tab]))[0]
     if (issue) throw refusal(issue)
     assertSurvivesReload(next, newRows, changed)
 
@@ -102,7 +117,7 @@ export function createSheetsRepository(sheetId: string, tokens: TokenProvider, f
     const quotesDue =
       !issues.some((i) => i.tab === 'assets') &&
       (JSON.stringify(quoteRows(before.assets)) !== JSON.stringify(quoteRows(next.assets)) ||
-        quoteTable(formulas) !== quoteTable(newRows.quotes))
+        quoteTable(formulas.quotes) !== quoteTable(newRows.quotes))
 
     if (changed.length > 0) {
       await api.write(
@@ -111,11 +126,11 @@ export function createSheetsRepository(sheetId: string, tokens: TokenProvider, f
       )
     }
     if (quotesDue) {
-      const length = Math.max(rows.quotes.length, formulas.length)
+      const length = Math.max(rows.quotes.length, formulas.quotes.length)
       await api.write('USER_ENTERED', [{ tab: 'quotes', values: padded(newRows.quotes, length) }]).catch(() => {})
     }
 
-    const saved = { ...next, ...trustedQuotes(next, formulas), fetchedAt: new Date().toISOString() }
+    const saved = { ...next, ...trustedQuotes(next, formulas.quotes), fetchedAt: new Date().toISOString() }
     cache.write(saved)
     return saved
   }

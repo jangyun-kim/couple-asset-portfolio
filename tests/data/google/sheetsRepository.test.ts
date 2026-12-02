@@ -6,7 +6,7 @@ import { createSheetsRepository } from '../../../src/data/google/sheetsRepositor
 import { AuthRequiredError, PermissionError, RequestError, SheetAccessError, SheetDataError } from '../../../src/data/repository'
 import { RuleError } from '../../../src/domain/mutations'
 import type { Asset, Portfolio, StockAsset } from '../../../src/domain/types'
-import { fakeGoogle, fakeTokens, SHEET_ID, TOKEN } from './fakeGoogle'
+import { fakeGoogle, fakeTokens, SHEET_ID, TOKEN, typedFormula } from './fakeGoogle'
 
 const SEED: Portfolio = {
   ...DEMO,
@@ -48,6 +48,9 @@ describe('load', () => {
     expect(read.url.pathname).toBe(`/v4/spreadsheets/${SHEET_ID}/values:batchGet`)
     expect(read.url.searchParams.getAll('ranges')).toEqual([...TABS])
     expect(read.url.searchParams.get('dateTimeRenderOption')).toBe('FORMATTED_STRING')
+    const formulas = google.calls.find((c) => c.url.searchParams.get('valueRenderOption') === 'FORMULA')!
+    expect(formulas.url.searchParams.getAll('ranges')).toEqual(TABS.filter((tab) => tab !== 'snapshots'))
+    expect(formulas.url.searchParams.get('dateTimeRenderOption')).toBe('FORMATTED_STRING')
     expect(google.calls.every((c) => c.authorization === `Bearer ${TOKEN}`)).toBe(true)
     expect(google.writes()).toEqual([])
   })
@@ -260,6 +263,56 @@ describe('apply', () => {
     google.sheet.loans[0]![0] = '번호'
     await expect(repo.apply({ type: 'saveLoan', loan: { ...SEED.loans[0]!, id: 'loan-new' } })).rejects.toBeInstanceOf(SheetDataError)
     expect(google.writes()).toEqual([])
+  })
+
+  it.each([
+    ['a sum', '=1500000+300000', 1_800_000],
+    ['a reference', '=quotes!B3*10', 750_000],
+  ])('refuses to replace a hand typed formula with its value: %s', async (_, formula, value) => {
+    const { google, repo } = setup()
+    const cell = typedFormula(formula, value)
+    google.sheet.assets[5]![12] = cell
+    expect((await repo.load()).assets[4]).toMatchObject({ amount: value })
+    const error = await caught(repo.apply({ type: 'saveAsset', asset: NEW }))
+    expect(error).toBeInstanceOf(SheetDataError)
+    expect(error).toMatchObject({ tab: 'assets', row: 6 })
+    expect(error.message).toContain('6행')
+    expect(google.writes()).toEqual([])
+    expect(google.sheet.assets[5]![12]).toBe(cell)
+  })
+
+  it('refuses before writing any tab when one of them holds a formula', async () => {
+    const { google, repo } = setup()
+    google.sheet.checks[1]![1] = typedFormula('=0+1', 1)
+    await expect(repo.apply({ type: 'delete', target: 'schedule', id: 'schedule-1' })).rejects.toMatchObject({ tab: 'checks', row: 2 })
+    expect(google.writes()).toEqual([])
+  })
+
+  it('notices a formula that shows nothing', async () => {
+    const { google, repo } = setup()
+    google.sheet.loans.push([typedFormula('=IF(FALSE,1,"")', '')])
+    const row = google.sheet.loans.length
+    await expect(repo.apply({ type: 'delete', target: 'loan', id: 'loan-credit' })).rejects.toMatchObject({ tab: 'loans', row })
+    expect(google.writes()).toEqual([])
+  })
+
+  it('leaves a formula in a tab it does not write', async () => {
+    const { google, repo } = setup()
+    const cell = typedFormula('=2+3', 5)
+    google.sheet.loans[1]![6] = cell
+    await repo.apply({ type: 'saveAsset', asset: NEW })
+    expect(google.written()).toEqual(['assets'])
+    expect(google.sheet.loans[1]![6]).toBe(cell)
+  })
+
+  it('does not take ordinary cells or text beginning with = for formulas', async () => {
+    const { google, repo } = setup()
+    await repo.apply({ type: 'saveAsset', asset: { ...NEW, name: '=1+1', memo: '=SUM(A1)' } })
+    google.sheet.checks[1]![1] = true
+    await repo.apply({ type: 'saveAsset', asset: { ...NEW, name: '=1+1', memo: '=2' } })
+    await repo.apply({ type: 'check', key: 'schedule-1:1', value: true })
+    expect(google.written()).toEqual(['assets', 'assets', 'checks'])
+    expect((await repo.load()).assets.at(-1)).toMatchObject({ name: '=1+1', memo: '=2' })
   })
 
   it('still saves to other tabs', async () => {

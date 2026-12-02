@@ -37,7 +37,15 @@ export const PRICES: Record<string, number> = {
   'KRX:000660': 190_000,
 }
 
+/** 시트에 손으로 넣은 식. FORMULA로 읽으면 식, 그 밖에는 계산값이 보인다. */
+export const typedFormula = (formula: string, value: unknown) => ({ formula, value })
+
+const isTyped = (cell: unknown): cell is ReturnType<typeof typedFormula> => typeof cell === 'object' && cell !== null && 'formula' in cell
+
+const asFormula = (cell: unknown) => (isTyped(cell) ? cell.formula : cell)
+
 function evaluate(cell: unknown): unknown {
+  if (isTyped(cell)) return cell.value
   const match = typeof cell === 'string' ? /^=IFERROR\(GOOGLEFINANCE\("([^"]+)"(?:,"(\w+)")?\)/.exec(cell) : null
   if (!match) return cell
   const price = PRICES[match[1]!]
@@ -75,7 +83,7 @@ export function fakeGoogle(seed: Portfolio) {
       return respond(200, {
         valueRanges: url.searchParams.getAll('ranges').map((tab) => {
           const rows = sheet[tab as Tab]
-          const values = trim(formulas ? rows : rows.map((r) => r.map(evaluate)))
+          const values = trim(rows.map((r) => r.map(formulas ? asFormula : evaluate)))
           return values.length > 0 ? { range: tab, values } : { range: tab }
         }),
       })

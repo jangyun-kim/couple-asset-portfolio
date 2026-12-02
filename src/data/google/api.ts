@@ -71,7 +71,8 @@ export function createGoogleApi(sheetId: string, tokens: TokenProvider, fetchFn:
   return {
     readValues: () => read(TABS, 'UNFORMATTED_VALUE'),
 
-    readQuoteFormulas: async () => (await read(['quotes'], 'FORMULA')).quotes,
+    /** 식이 든 칸은 계산값 대신 식으로 읽는다. */
+    readFormulas: <T extends Tab>(tabs: readonly T[]) => read(tabs, 'FORMULA'),
 
     /** 여러 탭을 A1부터 한 번의 요청으로 덮어쓴다. */
     async write(input: 'RAW' | 'USER_ENTERED', tabs: { tab: Tab; values: Rows }[]): Promise<void> {
