@@ -18,6 +18,10 @@
  * quotes 탭의 식만 USER_ENTERED로 쓰고 나머지는 모두 RAW로 쓴다. 시트에 값을 직접 쓰는 쪽(Apps Script)은
  * 날짜·월·종목코드 칸이 날짜나 숫자로 바뀌지 않게 일반 텍스트로 써야 한다.
  * 줄어든 행은 빈 값으로 덮으므로 읽을 때 빈 행은 건너뛴다.
+ *
+ * 시트는 valueRenderOption=UNFORMATTED_VALUE, dateTimeRenderOption=FORMATTED_STRING으로 읽는다.
+ * fromRows는 읽지 못한 행과 값을 버리므로, 저장소는 findSheetIssues가 문제를 알린 탭을 다시 쓰지 않는다
+ * (다시 쓰면 버린 내용이 시트에서 지워진다). 머리글이 위 열 순서와 다른 탭은 아예 읽지 않는다.
  */
 import { monthNumber, monthNumberOfDate } from '../../domain/events'
 import {
@@ -88,29 +92,45 @@ export function quoteRows(assets: Asset[]): string[][] {
 
 const num = (v: number | undefined): Cell => (v !== undefined && Number.isFinite(v) ? v : '')
 
-function table<T extends Tab>(tab: T, records: Partial<Record<Column<T>, Cell>>[]): Cell[][] {
+function table<T extends Tab>(tab: T, records: SheetRecord<T>[]): Cell[][] {
   const columns: readonly Column<T>[] = COLUMNS[tab]
   return [[...columns], ...records.map((r) => columns.map((c) => r[c] ?? ''))]
 }
 
-function assetRecord(a: Asset): Partial<Record<Column<'assets'>, Cell>> {
+type SheetRecord<T extends Tab> = Partial<Record<Column<T>, Cell>>
+
+const ownerRecord = (o: Owner): SheetRecord<'owners'> => ({ id: o.id, name: o.name })
+
+function assetRecord(a: Asset): SheetRecord<'assets'> {
   const base = { id: a.id, ownerId: a.ownerId, category: a.category, name: a.name, kind: a.kind, memo: a.memo, maturity: a.maturity }
   return a.category === 'stock'
     ? { ...base, market: a.market, ticker: a.ticker, quantity: num(a.quantity), avgPrice: num(a.avgPrice), manualPrice: num(a.manualPrice) }
     : { ...base, amount: num(a.amount), principal: num(a.principal), rate: num(a.rate) }
 }
 
+const loanRecord = (l: Loan): SheetRecord<'loans'> => ({ ...l, balance: num(l.balance), rate: num(l.rate) })
+
+const goalRecord = (g: Goal): SheetRecord<'goals'> => ({ ...g, target: num(g.target), current: num(g.current) })
+
+const scheduleRecord = (s: Schedule): SheetRecord<'schedules'> => ({ ...s, todo: JSON.stringify(s.todo), refIds: JSON.stringify(s.refIds) })
+
+const checkRecord = ([key, value]: [string, boolean]): SheetRecord<'checks'> => ({ key, value: value ? 1 : 0 })
+
+const expenseRecord = (value: number): SheetRecord<'settings'> => ({ key: 'monthlyExpense', value: num(value) })
+
+const snapshotRecord = (s: Portfolio['snapshots'][number]): SheetRecord<'snapshots'> => ({ month: s.month, net: num(s.net) })
+
 /** 머리글을 포함한 탭별 행. quotes 탭은 식이고, 그 밖은 RAW로 저장할 값이다. */
 export function toRows(p: Portfolio): Record<Tab, Cell[][]> {
   return {
-    owners: table('owners', p.owners.map((o) => ({ id: o.id, name: o.name }))),
+    owners: table('owners', p.owners.map(ownerRecord)),
     assets: table('assets', p.assets.map(assetRecord)),
-    loans: table('loans', p.loans.map((l) => ({ ...l, balance: num(l.balance), rate: num(l.rate) }))),
-    goals: table('goals', p.goals.map((g) => ({ ...g, target: num(g.target), current: num(g.current) }))),
-    schedules: table('schedules', p.schedules.map((s) => ({ ...s, todo: JSON.stringify(s.todo), refIds: JSON.stringify(s.refIds) }))),
-    checks: table('checks', Object.entries(p.checks).map(([key, value]) => ({ key, value: value ? 1 : 0 }))),
-    settings: table('settings', [{ key: 'monthlyExpense', value: num(p.settings.monthlyExpense) }]),
-    snapshots: table('snapshots', p.snapshots.map((s) => ({ month: s.month, net: num(s.net) }))),
+    loans: table('loans', p.loans.map(loanRecord)),
+    goals: table('goals', p.goals.map(goalRecord)),
+    schedules: table('schedules', p.schedules.map(scheduleRecord)),
+    checks: table('checks', Object.entries(p.checks).map(checkRecord)),
+    settings: table('settings', [expenseRecord(p.settings.monthlyExpense)]),
+    snapshots: table('snapshots', p.snapshots.map(snapshotRecord)),
     quotes: [[...COLUMNS.quotes], [FX_KEY, FX_FORMULA, ''], ...quoteRows(p.assets)],
   }
 }
@@ -164,17 +184,23 @@ function flag(v: unknown): boolean | undefined {
   return value === '0' || value === 'FALSE' ? false : undefined
 }
 
+/** 문자열(과 숫자)만 담은 JSON 배열 칸이면 그 배열, 아니면 undefined. */
+function jsonArray(v: unknown): unknown[] | undefined {
+  try {
+    const parsed: unknown = JSON.parse(text(v))
+    return Array.isArray(parsed) ? parsed : undefined
+  } catch {
+    return undefined
+  }
+}
+
+const isListItem = (x: unknown) => typeof x === 'string' || typeof x === 'number'
+
 /** JSON 문자열 배열. 손으로 고쳐 배열이 아니게 된 칸은 통째로 한 항목으로 본다. */
 function list(v: unknown): string[] {
   const value = text(v)
   if (!value.trim()) return []
-  try {
-    const parsed: unknown = JSON.parse(value)
-    if (Array.isArray(parsed)) return parsed.filter((x) => typeof x === 'string' || typeof x === 'number').map(String)
-  } catch {
-    // 아래에서 원문을 그대로 쓴다
-  }
-  return [value]
+  return jsonArray(value)?.filter(isListItem).map(String) ?? [value]
 }
 
 /** 값이 없는 선택 항목은 속성 자체를 만들지 않는다. */
@@ -182,16 +208,66 @@ function optional<K extends string, V>(key: K, value: V | undefined): { [P in K]
   return (value === undefined ? {} : { [key]: value }) as { [P in K]?: V }
 }
 
+export interface SheetIssue {
+  tab: Tab
+  /** 1부터 세는 시트 행 번호 */
+  row: number
+  reason: string
+}
+
 type Read<T extends Tab> = (column: Column<T>) => unknown
 
-/** 머리글 아래의 행을 해석한다. 해석하지 못한 행(빈 행 포함)과 키가 겹치는 뒤쪽 행은 버린다. */
-function parse<T extends Tab, R>(rows: SheetRows, tab: T, read: (cell: Read<T>) => R | undefined, keyOf: (item: R) => string): R[] {
+const isBlank = (v: unknown) => v === undefined || v === null || (typeof v === 'string' && v.trim() === '')
+
+const isBlankRow = (row: unknown[]) => row.every(isBlank)
+
+/** 아무것도 없는 탭이거나, 1행이 정해진 열 이름으로 시작한다. */
+function headerMatches(tab: Tab, rows: unknown[][]): boolean {
+  return rows.every(isBlankRow) || COLUMNS[tab].every((column, i) => text(rows[0]?.[i]).trim() === column)
+}
+
+/** 해석한 항목을 다시 쓸 때 칸의 내용이 사라지거나 달라지는가 */
+function isLost(tab: Tab, column: string, input: unknown, output: Cell): boolean {
+  if (isBlank(input)) return false
+  if (tab === 'schedules' && (column === 'todo' || column === 'refIds')) return !jsonArray(input)?.every(isListItem)
+  if (tab === 'quotes' && (column === 'price' || column === 'name') && isPendingQuote(input)) return false
+  return output === ''
+}
+
+/**
+ * 머리글 아래의 행을 해석한다. 해석하지 못한 행(빈 행 포함)과 키가 겹치는 뒤쪽 행은 버리고,
+ * 머리글이 다른 탭은 읽지 않는다. 버린 내용은 issues에 남긴다.
+ */
+function parse<T extends Tab, R>(
+  rows: SheetRows,
+  issues: SheetIssue[],
+  tab: T,
+  read: (cell: Read<T>) => R | undefined,
+  keyOf: (item: R) => string,
+  write: (item: R) => SheetRecord<T>,
+): R[] {
   const columns: readonly Column<T>[] = COLUMNS[tab]
-  const found = new Map<string, R>()
-  for (const row of rows[tab]?.slice(1) ?? []) {
-    const item = read((c) => row[columns.indexOf(c)])
-    if (item !== undefined && !found.has(keyOf(item))) found.set(keyOf(item), item)
+  const all = rows[tab] ?? []
+  const report = (row: number, reason: string) => issues.push({ tab, row, reason })
+  if (!headerMatches(tab, all)) {
+    report(1, '머리글이 달라 이 탭을 읽지 않았어요.')
+    return []
   }
+  const found = new Map<string, R>()
+  all.forEach((row, index) => {
+    const number = index + 1
+    if (isBlankRow(row)) return
+    if (!row.slice(columns.length).every(isBlank)) report(number, '정해진 열 밖에 값이 있어요.')
+    if (index === 0) return
+    const item = read((c) => row[columns.indexOf(c)])
+    if (item === undefined) return report(number, '필수 값이 비었거나 올바르지 않아 읽지 않은 행이에요.')
+    if (found.has(keyOf(item))) return report(number, '앞의 행과 겹쳐 읽지 않은 행이에요.')
+    found.set(keyOf(item), item)
+    const record = write(item)
+    columns.forEach((c, i) => {
+      if (isLost(tab, c, row[i], record[c] ?? '')) report(number, `${c} 칸의 값을 읽을 수 없어요.`)
+    })
+  })
   return [...found.values()]
 }
 
@@ -295,22 +371,28 @@ function readSnapshot(cell: Read<'snapshots'>): Portfolio['snapshots'][number] |
   return when && net !== undefined ? { month: when, net } : undefined
 }
 
-/** 조회된 종목명. 비었거나, 오류 값이거나, 계산 전이면 undefined. */
-function quoteName(v: unknown): string | undefined {
-  const value = required(v)
-  return value && !/^[#=]/.test(value) && value !== 'Loading...' ? value : undefined
+/** 시세 칸의 계산 전·오류 값(과 아직 계산되지 않은 식) */
+function isPendingQuote(v: unknown): boolean {
+  const value = text(v).trim()
+  return /^[#=]/.test(value) || value === 'Loading...'
 }
 
-function readQuotes(rows: SheetRows): Pick<Portfolio, 'quotes' | 'quoteNames' | 'fx'> {
-  const entries = parse(
-    rows,
-    'quotes',
-    (cell) => {
-      const id = required(cell('assetId'))
-      return id ? { id, price: price(cell('price')), name: quoteName(cell('name')) } : undefined
-    },
-    byId,
-  )
+/** 조회된 종목명. 비었거나, 오류 값이거나, 계산 전이면 undefined. */
+function quoteName(v: unknown): string | undefined {
+  return isPendingQuote(v) ? undefined : required(v)
+}
+
+function readQuote(cell: Read<'quotes'>) {
+  const id = required(cell('assetId'))
+  if (!id) return undefined
+  return { id, price: price(cell('price')), name: id === FX_KEY ? undefined : quoteName(cell('name')) }
+}
+
+type Quote = NonNullable<ReturnType<typeof readQuote>>
+
+const quoteRecord = (q: Quote): SheetRecord<'quotes'> => ({ assetId: q.id, price: num(q.price), name: q.name })
+
+function toQuotes(entries: Quote[]): Pick<Portfolio, 'quotes' | 'quoteNames' | 'fx'> {
   const stocks = entries.filter((e) => e.id !== FX_KEY)
   return {
     quotes: Object.fromEntries(stocks.flatMap((e) => (e.price === undefined ? [] : [[e.id, e.price]]))),
@@ -319,19 +401,28 @@ function readQuotes(rows: SheetRows): Pick<Portfolio, 'quotes' | 'quoteNames' | 
   }
 }
 
+function scan(rows: SheetRows): { data: Omit<Portfolio, 'fetchedAt'>; issues: SheetIssue[] } {
+  const issues: SheetIssue[] = []
+  const data = {
+    owners: parse(rows, issues, 'owners', readOwner, byId, ownerRecord),
+    assets: parse(rows, issues, 'assets', readAsset, byId, assetRecord),
+    loans: parse(rows, issues, 'loans', readLoan, byId, loanRecord),
+    goals: parse(rows, issues, 'goals', readGoal, byId, goalRecord),
+    schedules: parse(rows, issues, 'schedules', readSchedule, byId, scheduleRecord),
+    checks: Object.fromEntries(parse(rows, issues, 'checks', readCheck, ([key]) => key, checkRecord)),
+    settings: { monthlyExpense: parse(rows, issues, 'settings', readExpense, () => 'monthlyExpense', expenseRecord)[0] ?? 0 },
+    snapshots: parse(rows, issues, 'snapshots', readSnapshot, (s) => s.month, snapshotRecord),
+    ...toQuotes(parse(rows, issues, 'quotes', readQuote, byId, quoteRecord)),
+  }
+  return { data, issues }
+}
+
 /** 시트에서 읽은 행(머리글 포함)을 Portfolio로 바꾼다. 필수 값이 깨진 행은 건너뛰고, 틀린 선택 값은 없는 것으로 본다. */
 export function fromRows(rows: SheetRows, fetchedAt: string): Portfolio {
-  const expense = parse(rows, 'settings', readExpense, () => 'monthlyExpense')[0]
-  return {
-    owners: parse(rows, 'owners', readOwner, byId),
-    assets: parse(rows, 'assets', readAsset, byId),
-    loans: parse(rows, 'loans', readLoan, byId),
-    goals: parse(rows, 'goals', readGoal, byId),
-    schedules: parse(rows, 'schedules', readSchedule, byId),
-    checks: Object.fromEntries(parse(rows, 'checks', readCheck, ([key]) => key)),
-    settings: { monthlyExpense: expense ?? 0 },
-    snapshots: parse(rows, 'snapshots', readSnapshot, (s) => s.month),
-    ...readQuotes(rows),
-    fetchedAt,
-  }
+  return { ...scan(rows).data, fetchedAt }
+}
+
+/** fromRows가 버리는 것: 다른 머리글, 읽지 않은 행, 읽을 수 없는 칸. 빈 칸과 조회 중이거나 오류인 시세는 문제가 아니다. */
+export function findSheetIssues(rows: SheetRows): SheetIssue[] {
+  return scan(rows).issues
 }

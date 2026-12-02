@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { DEMO } from '../../src/data/demoData'
-import { fromRows, normalizeTicker, quoteRows, TABS, toRows, type SheetRows } from '../../src/data/google/schema'
+import { findSheetIssues, fromRows, normalizeTicker, quoteRows, TABS, toRows, type SheetRows, type Tab } from '../../src/data/google/schema'
 import type { Asset, Portfolio, StockAsset } from '../../src/domain/types'
 
 const AT = '2026-12-02T09:00:00.000Z'
@@ -34,9 +34,11 @@ const trimRows = (rows: SheetRows): SheetRows =>
     ]),
   )
 
-/** 머리글 아래에 data 행만 있는 시트 */
+const HEADERS = toRows(DEMO)
+
+/** 올바른 머리글 아래에 data 행만 있는 시트 */
 const sheet = (tabs: SheetRows): SheetRows =>
-  Object.fromEntries(TABS.map((tab) => [tab, [['머리글'], ...(tabs[tab] ?? [])]]))
+  Object.fromEntries(TABS.map((tab) => [tab, [HEADERS[tab][0]!, ...(tabs[tab] ?? [])]]))
 
 const load = (tabs: SheetRows) => fromRows(sheet(tabs), AT)
 
@@ -267,5 +269,150 @@ describe('normalizeTicker', () => {
     ['OVERSEAS', 'ABCDEFGHIJKLMNOP'],
   ] as const)('rejects %s %s', (market, ticker) => {
     expect(normalizeTicker(market, ticker)).toBeNull()
+  })
+})
+
+/** FULL 시트에서 id가 같은 행의 칸 하나를 바꾸고, 바꾼 행 번호와 함께 돌려준다 */
+function edited(tab: Tab, id: string, column: string, value: unknown) {
+  const rows = toRows(FULL)
+  const row = rows[tab].findIndex((r) => r[0] === id)
+  const index = rows[tab][0]!.indexOf(column)
+  expect(row).toBeGreaterThan(0)
+  expect(index).toBeGreaterThanOrEqual(0)
+  const next: SheetRows = { ...rows, [tab]: rows[tab].map((r, i) => (i === row ? r.map((c, j) => (j === index ? value : c)) : r)) }
+  return { rows: next, row: row + 1 }
+}
+
+const places = (rows: SheetRows) => findSheetIssues(rows).map(({ tab, row }) => ({ tab, row }))
+
+describe('findSheetIssues', () => {
+  it('finds nothing in a clean sheet', () => {
+    expect(findSheetIssues(toRows(FULL))).toEqual([])
+    expect(findSheetIssues(trimRows(toRows(FULL)))).toEqual([])
+    expect(findSheetIssues(toRows(fromRows(trimRows(toRows(FULL)), AT)))).toEqual([])
+    expect(findSheetIssues(toRows(fromRows({}, AT)))).toEqual([])
+    expect(findSheetIssues({})).toEqual([])
+    expect(findSheetIssues({ owners: [], assets: [[], ['', '']] })).toEqual([])
+  })
+
+  it('ignores blank padding rows', () => {
+    const rows = toRows(FULL)
+    expect(findSheetIssues(Object.fromEntries(TABS.map((tab) => [tab, [...rows[tab], [], ['', ' ', '']]])))).toEqual([])
+  })
+
+  it.each([
+    ['inserted column', (h: unknown[]) => ['new', ...h]],
+    ['deleted column', (h: unknown[]) => h.slice(1)],
+    ['reordered columns', (h: unknown[]) => [h[1], h[0], ...h.slice(2)]],
+    ['renamed column', (h: unknown[]) => ['번호', ...h.slice(1)]],
+  ])('reports a header with an %s and does not read the tab', (_, change) => {
+    const rows = toRows(FULL)
+    const broken = { ...rows, loans: [change(rows.loans[0]!), ...rows.loans.slice(1)] }
+    expect(places(broken)).toContainEqual({ tab: 'loans', row: 1 })
+    expect(fromRows(broken, AT).loans).toEqual([])
+    expect(fromRows(broken, AT).assets).toEqual(FULL.assets)
+  })
+
+  it('reports a deleted header', () => {
+    const rows = toRows(FULL)
+    const broken = { ...rows, owners: rows.owners.slice(1) }
+    expect(places(broken)).toEqual([{ tab: 'owners', row: 1 }])
+    expect(fromRows(broken, AT).owners).toEqual([])
+  })
+
+  it.each(TABS)('does not read the %s tab under a wrong header', (tab) => {
+    const rows = toRows(FULL)
+    const quotes = [rows.quotes[0]!, ['$fx', 1400], ['asset-samsung', 75_000, '삼성전자']]
+    const all: SheetRows = { ...rows, quotes }
+    const broken = { ...all, [tab]: [['x'], ...all[tab]!.slice(1)] }
+    expect(places(broken)).toEqual([{ tab, row: 1 }])
+    expect(fromRows(broken, AT)).toEqual(fromRows({ ...all, [tab]: [] }, AT))
+  })
+
+  it.each([
+    ['assets', 'asset-deposit', 'amount', '2,500만원'],
+    ['assets', 'asset-samsung', 'quantity', -1],
+    ['loans', 'loan-credit', 'rate', ''],
+    ['schedules', 'schedule-1', 'date', 46_000],
+    ['goals', 'goal-cash', 'category', ''],
+    ['checks', 'schedule-1:0', 'value', 'maybe'],
+    ['settings', 'monthlyExpense', 'value', '350만'],
+    ['snapshots', '2026-01', 'net', 'abc'],
+    ['owners', 'owner-me', 'name', ''],
+  ] as const)('reports a skipped %s row (%s, %s = %s)', (tab, id, column, value) => {
+    const { rows, row } = edited(tab, id, column, value)
+    const issues = findSheetIssues(rows)
+    expect(issues.map((i) => ({ tab: i.tab, row: i.row }))).toEqual([{ tab, row }])
+    expect(issues[0]!.reason).toMatch(/[가-힣]/)
+  })
+
+  it.each([
+    ['assets', 'asset-deposit', 'maturity', 46_000],
+    ['assets', 'asset-deposit', 'rate', '3.4%'],
+    ['assets', 'asset-pension-fund', 'principal', '천이백'],
+    ['assets', 'asset-manual', 'manualPrice', 0],
+    ['assets', 'asset-samsung', 'amount', 100],
+    ['assets', 'asset-deposit', 'ticker', '005930'],
+    ['loans', 'loan-credit', 'maturity', '2027/03/10'],
+    ['goals', 'goal-net', 'targetMonth', '2028-13'],
+    ['goals', 'goal-manual', 'current', -1],
+    ['goals', 'goal-net', 'category', 'house'],
+    ['schedules', 'schedule-1', 'todo', '서류 챙기기'],
+    ['schedules', 'schedule-1', 'refIds', '["a",{"x":1}]'],
+    ['schedules', 'schedule-1', 'refIds', '{"x":1}'],
+    ['schedules', 'schedule-1', 'todo', '["a"'],
+  ] as const)('reports a discarded %s cell (%s, %s = %s)', (tab, id, column, value) => {
+    const { rows, row } = edited(tab, id, column, value)
+    const issues = findSheetIssues(rows)
+    expect(issues.map((i) => ({ tab: i.tab, row: i.row }))).toEqual([{ tab, row }])
+    expect(issues[0]!.reason).toContain(column)
+    expect(find<{ id: string }>(fromRows(rows, AT)[tab], id)).toBeDefined()
+  })
+
+  it('reports duplicates with their sheet row numbers', () => {
+    const rows = sheet({
+      owners: [['a', '본인'], [], ['a', '배우자']],
+      settings: [['monthlyExpense', 1], ['monthlyExpense', 2], ['other', 3]],
+      snapshots: [['2026-01', 1], ['2026-01', 1]],
+      quotes: [['asset-a', 1], ['asset-a', 2]],
+    })
+    expect(places(rows)).toEqual([
+      { tab: 'owners', row: 4 },
+      { tab: 'settings', row: 3 },
+      { tab: 'settings', row: 4 },
+      { tab: 'snapshots', row: 3 },
+      { tab: 'quotes', row: 3 },
+    ])
+  })
+
+  it('reports values outside the known columns', () => {
+    const rows = toRows(FULL)
+    const broken = { ...rows, owners: rows.owners.map((r, i) => (i === 2 ? [...r, '메모'] : r)) }
+    expect(places(broken)).toEqual([{ tab: 'owners', row: 3 }])
+    expect(fromRows(broken, AT).owners).toEqual(FULL.owners)
+  })
+
+  it('does not report absent or error quote values', () => {
+    const rows = sheet({
+      quotes: [
+        ['$fx', '#N/A', ''],
+        ['asset-a', '#N/A', '#N/A'],
+        ['asset-b', '', 'Loading...'],
+        ['asset-c', 'Loading...'],
+        ['asset-d'],
+        ['asset-e', 75_000, '삼성전자'],
+        ['asset-f', '#REF!', '#ERROR!'],
+      ],
+    })
+    expect(findSheetIssues(rows)).toEqual([])
+  })
+
+  it('reports unreadable quote values and rows without an id', () => {
+    const rows = sheet({ quotes: [['$fx', '천사백'], ['asset-a', -1, 'A'], ['', 100, 'B']] })
+    expect(places(rows)).toEqual([
+      { tab: 'quotes', row: 2 },
+      { tab: 'quotes', row: 3 },
+      { tab: 'quotes', row: 4 },
+    ])
   })
 })
