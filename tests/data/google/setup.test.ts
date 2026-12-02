@@ -1,11 +1,11 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { findSheetIssues, TABS, toRows } from '../../../src/data/google/schema'
-import { createPortfolioSheet, invite, sheetIdFromUrl } from '../../../src/data/google/setup'
+import { createPortfolioSheet, findPortfolioSheets, invite, sheetIdFromUrl } from '../../../src/data/google/setup'
 import { createSheetsRepository } from '../../../src/data/google/sheetsRepository'
 import { AuthRequiredError, PermissionError } from '../../../src/data/repository'
 import { DEMO } from '../../../src/data/demoData'
 import { RuleError } from '../../../src/domain/mutations'
-import { CREATED_ID, fakeGoogle, fakeTokens, SHEET_ID, TOKEN } from './fakeGoogle'
+import { CREATED_ID, fakeGoogle, fakeTokens, portfolioFile, SHEET_ID, TOKEN } from './fakeGoogle'
 
 beforeEach(() => localStorage.clear())
 
@@ -70,6 +70,57 @@ describe('createPortfolioSheet', () => {
     const google = fakeGoogle(DEMO)
     google.state.fail.create = reply
     await expect(createPortfolioSheet(fakeTokens(), google.fetchFn)).rejects.toBeInstanceOf(RuleError)
+  })
+})
+
+describe('findPortfolioSheets', () => {
+  const setup = () => {
+    const google = fakeGoogle(DEMO)
+    google.state.files = [
+      portfolioFile('sheet-old', '2026-01-01T00:00:00.000Z'),
+      { id: 'sheet-spike', name: '시험', modifiedTime: '2026-12-01T00:00:00.000Z', tabs: ['test'] },
+      portfolioFile('sheet-new', '2026-11-01T00:00:00.000Z', '이름을 바꾼 시트'),
+    ]
+    return google
+  }
+
+  it('asks only for spreadsheets this account owns that are not in the trash', async () => {
+    const google = setup()
+    await findPortfolioSheets(fakeTokens(), google.fetchFn)
+    const q = google.calls[0]!.url.searchParams.get('q')
+    expect(q).toContain("mimeType='application/vnd.google-apps.spreadsheet'")
+    expect(q).toContain('trashed=false')
+    expect(q).toContain("'me' in owners")
+  })
+
+  it('keeps only sheets with the app tabs, newest first, across pages', async () => {
+    const google = setup()
+    google.state.pageSize = 1
+    const found = await findPortfolioSheets(fakeTokens(), google.fetchFn)
+    expect(found).toEqual([
+      { id: 'sheet-new', name: '이름을 바꾼 시트', modifiedAt: '2026-11-01T00:00:00.000Z' },
+      { id: 'sheet-old', name: '우리 자산', modifiedAt: '2026-01-01T00:00:00.000Z' },
+    ])
+    expect(google.writes()).toEqual([])
+  })
+
+  it.each(['list', 'meta'] as const)('fails rather than reporting nothing when the %s request fails', async (kind) => {
+    for (const reply of [500, 403, 404, 'offline', 'garbage'] as const) {
+      const google = setup()
+      google.state.fail[kind] = reply
+      await expect(findPortfolioSheets(fakeTokens(), google.fetchFn)).rejects.toBeInstanceOf(RuleError)
+    }
+  })
+
+  it('does not take an answer without a file list as an empty drive', async () => {
+    const fetchFn = (async () => new Response('{}')) as typeof fetch
+    await expect(findPortfolioSheets(fakeTokens(), fetchFn)).rejects.toBeInstanceOf(RuleError)
+  })
+
+  it('asks for a login', async () => {
+    const google = setup()
+    google.state.fail.list = 401
+    await expect(findPortfolioSheets(fakeTokens(), google.fetchFn)).rejects.toBeInstanceOf(AuthRequiredError)
   })
 })
 

@@ -455,6 +455,7 @@ button[data-pressed], a.del[data-pressed] { transform: scale(.92); filter: brigh
 .card.status > .del { margin-bottom: 8px; }
 .card.linktext { overflow-wrap: anywhere; -webkit-user-select: text; user-select: text; }
 .veil.relogin { z-index: 35; cursor: auto; }
+.del.blue.primary { background: var(--blue); color: #fff; font-weight: 700; }
 .steps { padding: 0; list-style: none; }
 .steps svg { flex: none; width: 40px; height: 40px; fill: none; stroke: var(--blue); stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 .welcome { justify-content: safe center; }

@@ -5,7 +5,14 @@ import { createDemoRepository } from './data/demoRepository'
 import { createTokenProvider, type TokenProvider } from './data/google/auth'
 import { connection, type Connection } from './data/google/connection'
 import { createPicker, type SheetPicker } from './data/google/picker'
-import { createPortfolioSheet, invite, inviteLink, sheetIdFromUrl } from './data/google/setup'
+import {
+  createPortfolioSheet,
+  findPortfolioSheets,
+  invite,
+  inviteLink,
+  sheetIdFromUrl,
+  type FoundSheet,
+} from './data/google/setup'
 import { createSheetsRepository } from './data/google/sheetsRepository'
 import type { Repository } from './data/repository'
 import { FormHost } from './forms/FormHost'
@@ -18,7 +25,7 @@ import { ConnectionNotice } from './screens/ConnectionNotice'
 import { Home } from './screens/Home'
 import { InstallGuide, isStandalone } from './screens/InstallGuide'
 import { Plan } from './screens/Plan'
-import { SwitchSheet, Welcome } from './screens/Welcome'
+import { ChooseSheet, SwitchSheet, Welcome } from './screens/Welcome'
 import type { Account } from './state/account'
 import { useOpenForm } from './state/forms'
 import { routeKey, StoreProvider, useStore, type Route } from './state/store'
@@ -107,6 +114,8 @@ type Session =
   /** sheetId가 있으면 로그인한 뒤 열 시트 */
   | { kind: 'welcome'; sheetId?: string }
   | { kind: 'switch'; linked: string; current: Connection }
+  /** 전에 만든 시트가 여럿일 때 */
+  | { kind: 'choose'; sheets: FoundSheet[] }
   | { kind: 'demo'; repository: Repository }
   | { kind: 'sheet'; sheetId: string; repository: Repository; account: Account; guide: boolean }
 
@@ -139,17 +148,24 @@ function setAddress(sheetId: string | null) {
   history.replaceState(null, '', sheetId ? `${base}#s=${sheetId}` : base)
 }
 
-/** 시트를 연결하고 그 화면을 만든다. */
-function openSheet({ tokens, fetchFn, picker }: Services, sheetId: string, guide: boolean, logout: () => void): Session {
+/** 시트를 연결하고 그 화면을 만든다. own은 방금 만들었거나 내 파일에서 찾은 시트다. */
+function openSheet(
+  { tokens, fetchFn, picker }: Services,
+  sheetId: string,
+  guide: boolean,
+  logout: () => void,
+  own = false,
+): Session {
   const current = connection.read()
   const known = current?.sheetId === sheetId ? current : null
-  const role = known?.role ?? 'viewer'
-  connection.save(known ?? { sheetId, role })
+  const role = own ? 'editor' : (known?.role ?? 'viewer')
+  connection.save(known ? { ...known, role } : { sheetId, role })
   setAddress(sheetId)
   const account: Account = {
     tokens,
     cached: cache.read(sheetId),
     role,
+    invited: !own,
     rememberRole: (next) => connection.setRole(sheetId, next),
     picker: { prepare: () => picker.prepare(), pick: (token) => picker.pick(sheetId, token) },
     invite: (email) => invite(sheetId, email, tokens, fetchFn),
@@ -203,6 +219,17 @@ export default function App({ today, env = {} }: { today?: string; env?: Env }) 
     return () => window.removeEventListener('hashchange', follow)
   }, [services, logout, openId])
 
+  const openOwn = (sheetId: string) => setSession(openSheet(services, sheetId, true, logout, true))
+  const createNew = async () => openOwn(await createPortfolioSheet(tokens, services.fetchFn))
+
+  /** 전에 만든 시트가 있으면 그것을 연다. 확인하지 못하면 실패하며 아무것도 만들지 않는다. */
+  const start = async () => {
+    const found = await findPortfolioSheets(tokens, services.fetchFn)
+    if (found.length > 1) return setSession({ kind: 'choose', sheets: found })
+    if (found[0]) return openOwn(found[0].id)
+    await createNew()
+  }
+
   function view() {
     switch (session.kind) {
       case 'welcome': {
@@ -214,18 +241,24 @@ export default function App({ today, env = {} }: { today?: string; env?: Env }) 
             tokens={tokens}
             invited={sheetId !== undefined}
             onSignedIn={async () => {
-              let target = sheetId
-              if (!target) {
-                target = await createPortfolioSheet(tokens, services.fetchFn)
-                connection.save({ sheetId: target, role: 'editor' })
-              }
-              setSession(openSheet(services, target, true, logout))
+              if (sheetId) return setSession(openSheet(services, sheetId, true, logout))
+              await start()
             }}
             onDemo={() => setSession({ kind: 'demo', repository: createDemoRepository(DEMO, today) })}
             onDisconnect={logout}
           />
         )
       }
+      case 'choose':
+        return (
+          <ChooseSheet
+            sheets={session.sheets}
+            tokens={tokens}
+            onOpen={openOwn}
+            onCreate={createNew}
+            onCancel={() => setSession({ kind: 'welcome' })}
+          />
+        )
       case 'switch': {
         const { linked, current } = session
         return (

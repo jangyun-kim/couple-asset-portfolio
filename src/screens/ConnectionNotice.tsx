@@ -74,6 +74,29 @@ export function ConnectionNotice({ account, needsAuth, problem, online, stale, f
   }
 
   const readOnly = !online || problem?.kind === 'offline'
+  // 링크로 받은 시트를 한 번도 읽지 못했다. 공유받은 파일은 골라야 열리므로 실패가 아니라 다음 단계다.
+  const firstPick = access && account.invited && !fetchedAt
+
+  if (online && firstPick) {
+    return (
+      <div className="card status" role="status">
+        <p>
+          <b>처음 한 번 파일 선택에서 이 시트를 골라 주세요.</b>
+        </p>
+        <p className="mu">한 번 고르면 다음부터는 바로 열려요.</p>
+        <LoadingButton className="del blue primary" onPress={pickFile}>
+          파일 선택
+        </LoadingButton>
+        <p className="mu">시트가 보이지 않거나 골라도 열리지 않으면 초대받은 Google 계정으로 로그인했는지 확인해 주세요.</p>
+        <LoadingButton className="del blue" onPress={switchAccount}>
+          다른 계정으로 로그인
+        </LoadingButton>
+        <LoadingButton className="link" loadingLabel="불러오는 중" onPress={reload}>
+          {needsAuth ? 'Google로 계속' : '다시 시도'}
+        </LoadingButton>
+      </div>
+    )
+  }
 
   return (
     <div className="card status" role="status">

@@ -1,6 +1,8 @@
 import { useState } from 'react'
 import { login, type TokenProvider } from '../data/google/auth'
+import type { FoundSheet } from '../data/google/setup'
 import { errorMessage } from '../state/store'
+import { List, Row } from '../ui/List'
 import { LoadingButton } from '../ui/LoadingButton'
 import { PrivacyLink } from './parts'
 
@@ -17,21 +19,31 @@ export type WelcomeProps = {
   onDisconnect(): void
 }
 
-/** 첫 화면. 로그인 없이 볼 수 있는 앱의 공개 홈 화면이기도 하다. */
-export function Welcome({ configured, tokens, invited, onSignedIn, onDemo, onDisconnect }: WelcomeProps) {
+/** 로그인이 필요하면 받은 뒤 작업한다. 실패의 이유는 error에 남는다. 탭에서 부른다. */
+function useSignedIn(tokens: TokenProvider) {
   const [error, setError] = useState<string>()
-
-  const start = async () => {
+  const run = async (task: () => Promise<void>) => {
     // 로그인 창은 탭 안에서 기다림 없이 연다.
     const signedIn = tokens.peek() ? Promise.resolve() : login(tokens)
     setError(undefined)
     try {
       await signedIn
-      await onSignedIn()
+      await task()
     } catch (failure) {
       setError(errorMessage(failure, '시작하지 못했습니다. 다시 시도해 주세요.'))
     }
   }
+  const alert = error && (
+    <p className="up" role="alert">
+      {error}
+    </p>
+  )
+  return { run, alert }
+}
+
+/** 첫 화면. 로그인 없이 볼 수 있는 앱의 공개 홈 화면이기도 하다. */
+export function Welcome({ configured, tokens, invited, onSignedIn, onDemo, onDisconnect }: WelcomeProps) {
+  const { run, alert } = useSignedIn(tokens)
 
   return (
     <main className="screen soft welcome">
@@ -43,18 +55,15 @@ export function Welcome({ configured, tokens, invited, onSignedIn, onDemo, onDis
       {invited && (
         <p>
           연결할 시트가 있어요. 그 시트를 만든 계정이나 초대받은 Google 계정으로 로그인해 주세요. 메신저 안에서 열었다면
-          Safari에서 다시 열어 주세요.
+          Safari에서 다시 열어 주세요. 초대받았다면 로그인한 뒤 처음 한 번 파일 선택에서 시트를 고르면 돼요.
         </p>
       )}
-      <LoadingButton className="del blue" disabled={!configured} onPress={start}>
+      <LoadingButton className="del blue" disabled={!configured} onPress={() => run(onSignedIn)}>
         {invited ? 'Google로 계속' : '시작하기'}
       </LoadingButton>
       {!configured && <p className="mu">이 배포에는 Google 연결 설정이 없어 지금은 체험하기만 할 수 있어요.</p>}
-      {error && (
-        <p className="up" role="alert">
-          {error}
-        </p>
-      )}
+      {alert}
+      {!invited && configured && <p className="mu">전에 만든 시트가 있으면 새로 만들지 않고 이어서 열어요.</p>}
       <button type="button" className="del blue" onClick={onDemo}>
         체험하기
       </button>
@@ -67,6 +76,45 @@ export function Welcome({ configured, tokens, invited, onSignedIn, onDemo, onDis
       <p>
         <PrivacyLink />
       </p>
+    </main>
+  )
+}
+
+const modified = (iso: string) => {
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) return '마지막 수정 시각 없음'
+  const time = `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`
+  return `마지막 수정 ${date.getFullYear()}년 ${date.getMonth() + 1}월 ${date.getDate()}일 ${time}`
+}
+
+export type ChooseSheetProps = {
+  sheets: FoundSheet[]
+  tokens: TokenProvider
+  onOpen(sheetId: string): void
+  onCreate(): Promise<void>
+  onCancel(): void
+}
+
+/** 전에 만든 시트가 여럿일 때 고른다. */
+export function ChooseSheet({ sheets, tokens, onOpen, onCreate, onCancel }: ChooseSheetProps) {
+  const { run, alert } = useSignedIn(tokens)
+  return (
+    <main className="screen soft">
+      <h1>시트 고르기</h1>
+      <p className="mu hint">전에 만든 시트가 여러 개 있어요. 보통은 가장 최근에 수정한 것이에요.</p>
+      <List>
+        {sheets.map((sheet) => (
+          <Row key={sheet.id} title={sheet.name} sub={modified(sheet.modifiedAt)} onClick={() => onOpen(sheet.id)} />
+        ))}
+      </List>
+      {alert}
+      <button type="button" className="del blue" onClick={onCancel}>
+        취소
+      </button>
+      <p className="mu hint">여기에 없는 새 시트가 필요할 때만 만들어 주세요.</p>
+      <LoadingButton className="link" loadingLabel="만드는 중" onPress={() => run(onCreate)}>
+        새로 만들기
+      </LoadingButton>
     </main>
   )
 }

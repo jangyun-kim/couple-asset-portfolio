@@ -13,6 +13,21 @@ export interface Call {
   authorization: string | undefined
 }
 
+export interface FakeFile {
+  id: string
+  name: string
+  modifiedTime: string
+  tabs: readonly string[]
+}
+
+/** 이 앱의 구성을 가진 스프레드시트 */
+export const portfolioFile = (id: string, modifiedTime = '2026-11-30T05:00:00.000Z', name = '우리 자산'): FakeFile => ({
+  id,
+  name,
+  modifiedTime,
+  tabs: TABS,
+})
+
 export const CREATED_ID = 'fake-created-sheet-id'
 
 interface CreatedSheet {
@@ -71,7 +86,11 @@ export function fakeGoogle(seed: Portfolio) {
   const state = {
     canEdit: true as boolean | undefined,
     /** 요청 종류별로 정상 응답 대신 돌려줄 것 */
-    fail: {} as { read?: Reply; role?: Reply; raw?: Reply; formula?: Reply; add?: Reply; create?: Reply; invite?: Reply },
+    fail: {} as { read?: Reply; role?: Reply; raw?: Reply; formula?: Reply; add?: Reply; create?: Reply; invite?: Reply; list?: Reply; meta?: Reply },
+    /** Drive 파일 목록에 보일 스프레드시트 */
+    files: [] as FakeFile[],
+    /** 파일 목록 한 쪽의 크기 */
+    pageSize: 100,
     /** 시세 확인 탭을 값으로 읽을 때 계산 중으로 답할 횟수 */
     loading: 0,
   }
@@ -85,7 +104,11 @@ export function fakeGoogle(seed: Portfolio) {
     calls.push({ method, url, body, authorization: (init.headers as Record<string, string> | undefined)?.Authorization })
 
     const adding = url.pathname.endsWith(':batchUpdate') && !url.pathname.endsWith('values:batchUpdate')
-    const kind = url.pathname === '/v4/spreadsheets'
+    const kind = method === 'GET' && url.pathname === '/drive/v3/files'
+      ? 'list'
+      : method === 'GET' && /^\/v4\/spreadsheets\/[^/:]+$/.test(url.pathname)
+      ? 'meta'
+      : url.pathname === '/v4/spreadsheets'
       ? 'create'
       : url.pathname.endsWith('/permissions')
       ? 'invite'
@@ -97,6 +120,16 @@ export function fakeGoogle(seed: Portfolio) {
     if (failure === 'garbage') return new Response('<html>', { status: 200 })
     if (failure !== undefined) return respond(failure, { error: { code: failure } })
 
+    if (kind === 'list') {
+      const from = Number(url.searchParams.get('pageToken') ?? 0)
+      const to = from + state.pageSize
+      const files = state.files.slice(from, to).map(({ id, name, modifiedTime }) => ({ id, name, modifiedTime }))
+      return respond(200, { files, ...(to < state.files.length ? { nextPageToken: String(to) } : {}) })
+    }
+    if (kind === 'meta') {
+      const file = state.files.find((f) => url.pathname.endsWith(`/${f.id}`))
+      return file ? respond(200, { sheets: file.tabs.map((title) => ({ properties: { title } })) }) : respond(404, {})
+    }
     if (kind === 'invite') {
       invited.push(body)
       return respond(200, { id: 'permission-1' })

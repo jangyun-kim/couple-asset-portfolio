@@ -8,6 +8,8 @@ export interface Account {
   tokens: TokenProvider
   /** 이 기기에 보관한 이 시트의 마지막 데이터 */
   cached: Portfolio | null
+  /** 이 화면에서 만들었거나 내 파일에서 찾은 시트가 아니라 링크로 받은(또는 보관한) 연결 */
+  invited: boolean
   /** 마지막으로 확인한 권한 */
   role: Role
   rememberRole(role: Role): void

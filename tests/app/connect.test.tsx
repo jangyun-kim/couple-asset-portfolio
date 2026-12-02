@@ -6,7 +6,7 @@ import { cache } from '../../src/data/cache'
 import { DEMO } from '../../src/data/demoData'
 import { connection } from '../../src/data/google/connection'
 import { click, dialog, pick, type } from '../screens/helpers'
-import { CREATED_ID, fakeGoogle, fakeTokens, SHEET_ID, TOKEN } from '../data/google/fakeGoogle'
+import { CREATED_ID, fakeGoogle, fakeTokens, portfolioFile, SHEET_ID, TOKEN } from '../data/google/fakeGoogle'
 
 const OTHER = 'fake-other-sheet'
 const ACCESS = '초대받은 Google 계정으로 로그인했는지 확인해 주세요'
@@ -96,6 +96,118 @@ describe('welcome', () => {
     await click('시작하기')
     expect(await screen.findByText('로그인 창이 닫혔어요. 다시 시도해 주세요.')).toBeInTheDocument()
     expect(google.calls).toHaveLength(0)
+  })
+})
+
+describe('starting again', () => {
+  const creations = (google: ReturnType<typeof fakeGoogle>) =>
+    google.calls.filter((c) => c.method === 'POST' && c.url.pathname === '/v4/spreadsheets')
+
+  it('opens the only sheet the app made before instead of creating another', async () => {
+    const { view, google, request } = setup({ token: null })
+    google.state.files = [portfolioFile(SHEET_ID)]
+    view()
+    fireEvent.click(screen.getByRole('button', { name: '시작하기' }))
+    expect(request).toHaveBeenCalledTimes(1)
+    await screen.findByRole('heading', { name: '홈 화면에 추가' })
+    expect(connection.read()).toMatchObject({ sheetId: SHEET_ID, role: 'editor' })
+    expect(location.hash).toBe(`#s=${SHEET_ID}`)
+    expect(creations(google)).toHaveLength(0)
+  })
+
+  it('lets one of several sheets be chosen by its modified time', async () => {
+    const { view, google } = setup()
+    google.state.files = [portfolioFile(OTHER, '2026-10-05T01:00:00.000Z'), portfolioFile(SHEET_ID, '2026-11-20T01:00:00.000Z')]
+    view()
+    await click('시작하기')
+    await screen.findByRole('heading', { name: '시트 고르기' })
+    const rows = screen.getAllByRole('button', { name: /마지막 수정/ })
+    expect(rows.map((r) => r.textContent)).toEqual([
+      expect.stringContaining('2026년 11월 20일'),
+      expect.stringContaining('2026년 10월 5일'),
+    ])
+    expect(connection.read()).toBeNull()
+    await userEvent.click(rows[1]!)
+    await screen.findByRole('heading', { name: '홈 화면에 추가' })
+    expect(connection.read()).toMatchObject({ sheetId: OTHER, role: 'editor' })
+    expect(creations(google)).toHaveLength(0)
+  })
+
+  it('creates a new one from the chooser only on purpose', async () => {
+    const { view, google, tokens, request } = setup()
+    google.state.files = [portfolioFile(OTHER), portfolioFile(SHEET_ID)]
+    view()
+    await click('시작하기')
+    await screen.findByRole('heading', { name: '시트 고르기' })
+    tokens.signOut()
+    fireEvent.click(screen.getByRole('button', { name: '새로 만들기' }))
+    expect(request).toHaveBeenCalledTimes(1)
+    await screen.findByRole('heading', { name: '홈 화면에 추가' })
+    expect(connection.read()).toMatchObject({ sheetId: CREATED_ID })
+    expect(creations(google)).toHaveLength(1)
+  })
+
+  it.each(['list', 'meta'] as const)('creates nothing when the %s check fails, and can be retried', async (kind) => {
+    const { view, google } = setup()
+    google.state.files = [portfolioFile(SHEET_ID)]
+    google.state.fail[kind] = 'offline'
+    view()
+    await click('시작하기')
+    expect(await screen.findByText(/이미 만든 시트가 있는지 확인하지 못했어요/)).toBeInTheDocument()
+    expect(creations(google)).toHaveLength(0)
+    expect(connection.read()).toBeNull()
+    google.state.fail[kind] = undefined
+    await click('시작하기')
+    await screen.findByRole('heading', { name: '홈 화면에 추가' })
+    expect(connection.read()).toMatchObject({ sheetId: SHEET_ID })
+    expect(creations(google)).toHaveLength(0)
+  })
+})
+
+describe('invited viewer before picking the file', () => {
+  const FIRST = /처음 한 번 파일 선택에서 이 시트를 골라 주세요/
+
+  it('is told to pick the file as the next step, then sees the sheet', async () => {
+    const { view, google, picker } = setup({ token: null })
+    // drive.file에서는 고르기 전의 공유 파일은 읽히지 않고 Drive에도 보이지 않는다.
+    google.state.fail.read = 404
+    google.state.canEdit = false
+    history.replaceState(null, '', `/#s=${SHEET_ID}`)
+    view()
+    await click('Google로 계속')
+    expect(await screen.findByText(FIRST)).toBeInTheDocument()
+    expect(screen.getByRole('main')).not.toHaveTextContent('이 시트를 열 수 없어요')
+    expect(screen.getByRole('main')).toHaveTextContent(ACCESS)
+    expect(screen.getByRole('button', { name: '파일 선택' })).toHaveClass('primary')
+    expect(screen.getByRole('button', { name: '다른 계정으로 로그인' })).not.toHaveClass('primary')
+    picker.pick.mockImplementationOnce(async () => {
+      google.state.fail.read = undefined
+      return true
+    })
+    await click('파일 선택')
+    await screen.findByRole('heading', { name: '홈 화면에 추가' })
+    await click('계속')
+    await tabs()
+    expect(plus()).toBeNull()
+  })
+
+  it('does not call it a first step once the sheet has been read', async () => {
+    const { view, google } = setup()
+    connected('viewer')
+    google.state.fail.read = 404
+    view()
+    expect(await screen.findByText(new RegExp(ACCESS))).toBeInTheDocument()
+    expect(screen.queryByText(FIRST)).toBeNull()
+  })
+
+  it('does not call it a first step for the own sheet just opened', async () => {
+    const { view, google } = setup()
+    google.state.files = [portfolioFile(SHEET_ID)]
+    google.state.fail.read = 404
+    view()
+    await click('시작하기')
+    expect(await screen.findByText(new RegExp(ACCESS))).toBeInTheDocument()
+    expect(screen.queryByText(FIRST)).toBeNull()
   })
 })
 
@@ -403,6 +515,7 @@ describe('family invite', () => {
     const link = `${location.origin}/#s=${SHEET_ID}`
     expect(await screen.findByText(link)).toBeInTheDocument()
     expect(google.invited()).toEqual([{ type: 'user', role: 'reader', emailAddress: 'family@example.com' }])
+    expect(dialog()).toHaveTextContent('처음 한 번 파일 선택에서 이 시트를 고르')
     Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
     fireEvent.click(screen.getByRole('button', { name: '링크 복사' }))
     expect(writeText).toHaveBeenCalledWith(link)
