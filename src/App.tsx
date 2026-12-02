@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react'
+import { DEMO } from './data/demoData'
 import { createDemoRepository } from './data/demoRepository'
 import type { Repository } from './data/repository'
 import { Home } from './screens/Home'
@@ -77,7 +78,7 @@ export default function App({ today }: { today?: string }) {
           <Shell />
         </StoreProvider>
       ) : (
-        <Welcome onDemo={() => setRepository(createDemoRepository())} />
+        <Welcome onDemo={() => setRepository(createDemoRepository(DEMO, today))} />
       )}
       <ScrollIndicator />
     </ToastProvider>

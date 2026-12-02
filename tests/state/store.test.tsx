@@ -9,7 +9,7 @@ import type { Asset, Portfolio } from '../../src/domain/types'
 import { StoreProvider, useStore, type Store } from '../../src/state/store'
 import { ToastProvider } from '../../src/ui/Toast'
 
-async function setup(repository: Repository = createDemoRepository()) {
+async function setup(repository: Repository = createDemoRepository(DEMO, '2026-12-02')) {
   const ref = { current: null as unknown as Store }
   function Probe() {
     ref.current = useStore()
@@ -30,7 +30,7 @@ const cash: Asset = { id: 'asset-new', category: 'cash', kind: '입출금', name
 
 /** apply를 손으로 풀어주는 저장소 */
 function gated() {
-  const base = createDemoRepository()
+  const base = createDemoRepository(DEMO, '2026-12-02')
   const started: Mutation[] = []
   const gates: { open(): void; fail(e: Error): void }[] = []
   const repository: Repository = {
@@ -97,7 +97,7 @@ describe('store', () => {
   })
 
   it('reloads on refresh', async () => {
-    const base = createDemoRepository()
+    const base = createDemoRepository(DEMO, '2026-12-02')
     const store = await setup(base)
     await base.apply({ type: 'settings', monthlyExpense: 7 })
     await act(() => store.current.refresh())
@@ -105,7 +105,7 @@ describe('store', () => {
   })
 
   it('offers a retry when the first load fails', async () => {
-    const base = createDemoRepository()
+    const base = createDemoRepository(DEMO, '2026-12-02')
     let fail = true
     const repository: Repository = {
       ...base,
@@ -168,7 +168,7 @@ describe('store', () => {
   })
 
   it('restores the checks of a deleted schedule on undo', async () => {
-    const repository = createDemoRepository()
+    const repository = createDemoRepository(DEMO, '2026-12-02')
     const schedule = { id: 's1', date: '2027-01-01', title: '내 일정', ownerId: 'owner-me', memo: '', todo: ['a', 'b'], refIds: [] }
     await repository.apply({ type: 'saveSchedule', schedule })
     await repository.apply({ type: 'saveSchedule', schedule: { ...schedule, id: 's10' } })

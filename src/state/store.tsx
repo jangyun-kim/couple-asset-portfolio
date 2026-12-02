@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { AuthRequiredError, type Repository } from '../data/repository'
-import { formatWon } from '../domain/format'
+import { formatWon, localToday } from '../domain/format'
 import type { MetricId } from '../domain/metrics'
 import { RuleError, type Mutation } from '../domain/mutations'
 import type { Category, Portfolio, Scope } from '../domain/types'
@@ -73,12 +73,6 @@ const isTab = (r: Route): r is { name: TabId } => r.name === 'home' || r.name ==
 
 export const routeKey = (r: Route): string =>
   r.name === 'category' ? `category:${r.category}` : 'id' in r ? `${r.name}:${r.id}` : r.name
-
-function localToday(): string {
-  const now = new Date()
-  const two = (n: number) => String(n).padStart(2, '0')
-  return `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}`
-}
 
 /** 삭제 전의 항목을 되살리는 변경 목록. 항목이 없으면 null. */
 function restoration(p: Portfolio, target: DeleteTarget, id: string): { name: string; steps: Mutation[] } | null {

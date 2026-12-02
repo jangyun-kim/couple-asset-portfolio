@@ -8,7 +8,7 @@ import type { Repository } from '../../src/data/repository'
 import { StoreProvider } from '../../src/state/store'
 import { ToastProvider } from '../../src/ui/Toast'
 
-async function open(repository: Repository = createDemoRepository()) {
+async function open(repository: Repository = createDemoRepository(DEMO, '2026-12-02')) {
   const view = render(
     <ToastProvider>
       <StoreProvider repository={repository} today="2026-12-02">
@@ -97,7 +97,7 @@ describe('home', () => {
   })
 
   it('counts unpriced stocks when the exchange rate is missing', async () => {
-    await open(createDemoRepository({ ...DEMO, fx: null }))
+    await open(createDemoRepository({ ...DEMO, fx: null }, '2026-12-02'))
     expect(screen.getByText(/시세 없는 종목 2개/)).toBeInTheDocument()
   })
 
@@ -180,7 +180,7 @@ describe('home', () => {
   })
 
   it('refreshes quotes', async () => {
-    const base = createDemoRepository()
+    const base = createDemoRepository(DEMO, '2026-12-02')
     const load = vi.fn(base.load)
     await open({ ...base, load })
     load.mockClear()
@@ -190,7 +190,7 @@ describe('home', () => {
   })
 
   it('reports a failed refresh', async () => {
-    const base = createDemoRepository()
+    const base = createDemoRepository(DEMO, '2026-12-02')
     let fail = false
     await open({ ...base, load: () => (fail ? Promise.reject(new Error('x')) : base.load()) })
     fail = true
@@ -199,7 +199,7 @@ describe('home', () => {
   })
 
   it('hides editing from viewers', async () => {
-    await open({ ...createDemoRepository(), role: async () => 'viewer' })
+    await open({ ...createDemoRepository(DEMO, '2026-12-02'), role: async () => 'viewer' })
     expect(screen.queryByRole('button', { name: '자산 추가' })).toBeNull()
     expect(screen.queryByRole('button', { name: '명의 편집' })).toBeNull()
     expect(screen.queryByRole('button', { name: '+ 목표 추가' })).toBeNull()

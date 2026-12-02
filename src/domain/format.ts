@@ -20,6 +20,12 @@ export function formatWon(v: number, opts: { hidden?: boolean } = {}): string {
   return `${sign}${group(eok)}억 ${group(man)}만원`
 }
 
+/** 기기 시간대의 날짜를 YYYY-MM-DD로 만든다. */
+export function localToday(now: Date = new Date()): string {
+  const two = (n: number) => String(n).padStart(2, '0')
+  return `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}`
+}
+
 /** 입력 문자열을 원 단위 금액으로 바꾼다. 빈칸, 음수, 숫자가 아닌 입력은 null. */
 export function parseAmount(input: string, unit: 1 | 10000): number | null {
   const text = input.trim().replaceAll(',', '')
