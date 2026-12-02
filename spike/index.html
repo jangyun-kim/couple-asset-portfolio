@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="사전 테스트" />
+    <meta name="robots" content="noindex" />
+    <title>자산관리 사전 테스트</title>
+    <style>
+      :root { color-scheme: light dark; }
+      body {
+        font: 16px/1.5 -apple-system, system-ui, sans-serif;
+        margin: 0 auto;
+        max-width: 640px;
+        padding: max(16px, env(safe-area-inset-top)) 16px max(32px, env(safe-area-inset-bottom));
+      }
+      h1 { font-size: 22px; }
+      h2 { font-size: 17px; margin: 28px 0 8px; }
+      label { display: block; margin: 8px 0; }
+      input:not([type='checkbox']), select {
+        box-sizing: border-box; display: block; font: inherit; padding: 10px; width: 100%;
+      }
+      button { font: inherit; margin: 4px 4px 4px 0; min-height: 44px; padding: 8px 14px; }
+      pre {
+        border: 1px solid rgb(128 128 128 / 40%); border-radius: 8px; font-size: 12px;
+        overflow-wrap: anywhere; padding: 8px; white-space: pre-wrap;
+      }
+      output, dd { overflow-wrap: anywhere; }
+    </style>
+    <script src="https://accounts.google.com/gsi/client" defer></script>
+    <script src="https://apis.google.com/js/api.js" defer></script>
+  </head>
+  <body>
+    <h1>자산관리 사전 테스트</h1>
+    <p>본 제작 전에 Google 로그인과 시트 연결을 확인하는 페이지입니다. 실제 자산 정보는 입력하지 마세요.</p>
+    <pre id="env"></pre>
+
+    <h2>1. 설정과 로그인</h2>
+    <label>OAuth 클라이언트 ID
+      <input id="client-id" autocomplete="off" autocapitalize="off" spellcheck="false" />
+    </label>
+    <label>API 키 (파일 선택기용)
+      <input id="api-key" autocomplete="off" autocapitalize="off" spellcheck="false" />
+    </label>
+    <label>권한 범위
+      <select id="scope">
+        <option value="drive.file">drive.file (앱이 만들었거나 선택한 파일만)</option>
+        <option value="spreadsheets">spreadsheets (모든 시트) + drive.file</option>
+      </select>
+    </label>
+    <label><input id="choose-account" type="checkbox" /> 로그인할 때 계정 다시 고르기</label>
+    <button id="login" type="button">Google 로그인</button>
+    <button id="expire" type="button">토큰 강제 만료</button>
+    <p>토큰: <output id="token-status"></output></p>
+
+    <h2>2. 시트</h2>
+    <p>연결된 시트: <output id="sheet-status"></output></p>
+    <button id="create" type="button">시트 만들기</button>
+    <label>시험용 글자
+      <input id="row-text" value="시험" autocomplete="off" />
+    </label>
+    <button id="write" type="button">한 줄 쓰기</button>
+    <button id="read" type="button">한 줄 읽기</button>
+
+    <h2>3. 시세와 환율</h2>
+    <label>종목코드 또는 티커 (예: KRX:005930, KOSDAQ:035720, NASDAQ:AAPL)
+      <input id="ticker" autocomplete="off" autocapitalize="characters" spellcheck="false" />
+    </label>
+    <button id="quote" type="button">시세 조회</button>
+    <button id="requote" type="button">다시 읽기</button>
+    <dl>
+      <dt>가격</dt><dd id="quote-price">-</dd>
+      <dt>이름</dt><dd id="quote-name">-</dd>
+      <dt>원/달러 환율</dt><dd id="quote-fx">-</dd>
+    </dl>
+
+    <h2>4. 초대와 권한</h2>
+    <label>보기 권한을 줄 Google 계정 이메일
+      <input id="email" type="email" autocomplete="off" autocapitalize="off" />
+    </label>
+    <button id="invite" type="button">보기 권한 주기</button>
+    <button id="role" type="button">내 역할 확인</button>
+    <p>역할: <output id="role-status">-</output></p>
+    <p>보기 전용 계정에서는 "한 줄 읽기"는 성공하고 "한 줄 쓰기"는 실패해야 합니다.</p>
+
+    <h2>5. 초대 링크와 연결 유지</h2>
+    <button id="make-link" type="button">링크 만들기</button>
+    <button id="copy-link" type="button">링크 복사</button>
+    <label>초대 링크
+      <input id="link" readonly />
+    </label>
+    <dl>
+      <dt>주소에서 읽은 시트 ID</dt><dd id="url-id"></dd>
+      <dt>이 기기에 저장된 시트 ID</dt><dd id="stored-id"></dd>
+    </dl>
+    <button id="forget" type="button">저장된 연결 지우기</button>
+
+    <h2>6. 파일 선택기</h2>
+    <p>보기 전용 계정에서 읽기가 안 되면, 로그인한 뒤 파일을 선택하고 다시 읽어 보세요.</p>
+    <button id="pick" type="button">공유받은 파일에서 고르기</button>
+    <button id="pick-linked" type="button">연결된 파일만 보여 고르기</button>
+
+    <h2>기록 (최신이 위)</h2>
+    <div id="log"></div>
+
+    <script type="module" src="./spike.ts"></script>
+  </body>
+</html>
