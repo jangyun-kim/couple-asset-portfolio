@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { DEMO } from '../../src/data/demoData'
-import type { AmountAsset, Portfolio, StockAsset } from '../../src/domain/types'
+import type { AmountAsset, Asset, Portfolio, StockAsset } from '../../src/domain/types'
 import { byCategory, returnRate, stockSummary, summarize, unitPrice, valueOf } from '../../src/domain/valuation'
 
 const stock = (ticker: string) => DEMO.assets.find((a): a is StockAsset => a.category === 'stock' && a.ticker === ticker)!
@@ -120,6 +120,55 @@ describe('returnRate', () => {
   it('원금이 있는 자산만 수익률을 계산한다', () => {
     expect(returnRate(amountAsset('연금저축펀드'), DEMO)).toBeCloseTo(14 / 12 - 1)
     expect(returnRate(amountAsset('정기예금'), DEMO)).toBeNull()
+  })
+})
+
+describe('잘못된 숫자', () => {
+  const samsung = () => stock('005930')
+  const withAsset = (changed: Asset): Portfolio => ({ ...DEMO, assets: DEMO.assets.map((a) => (a.id === changed.id ? changed : a)) })
+
+  it.each([Number.NaN, Number.POSITIVE_INFINITY, -1])('수량이 %s이면 시세 없는 항목으로 다룬다', (quantity) => {
+    const broken = { ...samsung(), quantity }
+    const p = withAsset(broken)
+    expect(valueOf(broken, p)).toBeNull()
+    expect(summarize(p, 'all')).toMatchObject({ total: 427e6, net: 237e6, unpriced: [broken] })
+    expect(byCategory(p, 'all', { excludeHousing: false }).find((c) => c.category === 'stock')!.value).toBe(47e6)
+    expect(stockSummary(p, 'all', 'domestic')).toMatchObject({ value: 12e6, cost: 10_800_000, gain: 1_200_000 })
+  })
+
+  it('수량 0은 평가금액 0', () => {
+    const none = { ...samsung(), quantity: 0 }
+    expect(valueOf(none, withAsset(none))).toBe(0)
+    expect(summarize(withAsset(none), 'all').unpriced).toEqual([])
+  })
+
+  it.each([0, -65_000, Number.NaN, Number.POSITIVE_INFINITY])(
+    '평균 단가가 %s인 종목은 평가금액에만 넣고 손익과 수익률에서 뺀다',
+    (avgPrice) => {
+      const p = withAsset({ ...samsung(), avgPrice })
+      const s = stockSummary(p, 'all', 'domestic')
+      expect(s).toMatchObject({ value: 27e6, cost: 10_800_000, gain: 1_200_000 })
+      expect(s.rate).toBeCloseTo(1_200_000 / 10_800_000)
+      expect(returnRate({ ...samsung(), avgPrice }, p)).toBeNull()
+    },
+  )
+
+  it('평균 단가가 있는 종목이 없으면 손익 0, 수익률 null', () => {
+    const only = { ...DEMO, assets: [{ ...samsung(), avgPrice: 0 }] }
+    expect(stockSummary(only, 'all', 'all')).toEqual({ value: 15e6, cost: 0, gain: 0, rate: null })
+  })
+
+  it.each([Number.NaN, Number.POSITIVE_INFINITY])('주식이 아닌 금액이 %s이면 null', (amount) => {
+    const broken = { ...amountAsset('연금저축펀드'), amount }
+    const p = withAsset(broken)
+    expect(valueOf(broken, p)).toBeNull()
+    expect(returnRate(broken, p)).toBeNull()
+    expect(summarize(p, 'all')).toMatchObject({ total: 428e6, unpriced: [broken] })
+  })
+
+  it.each([Number.NaN, Number.POSITIVE_INFINITY])('대출 잔액이 %s이면 0으로 계산한다', (balance) => {
+    const p = { ...DEMO, loans: DEMO.loans.map((l) => (l.id === 'loan-credit' ? { ...l, balance } : l)) }
+    expect(summarize(p, 'all')).toMatchObject({ total: 442e6, debt: 180e6, net: 262e6 })
   })
 })
 
