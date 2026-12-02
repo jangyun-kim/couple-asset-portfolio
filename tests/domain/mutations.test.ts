@@ -1,0 +1,142 @@
+import { describe, expect, it } from 'vitest'
+import { DEMO } from '../../src/data/demoData'
+import { applyMutation, RuleError, type Mutation } from '../../src/domain/mutations'
+import type { Asset, Goal, Loan, Portfolio, Schedule } from '../../src/domain/types'
+
+const newAsset: Asset = { id: 'asset-new', category: 'cash', kind: '입출금', name: '새 통장', ownerId: 'owner-me', memo: '', amount: 1_000 }
+const schedule: Schedule = { id: 'sch-1', date: '2026-12-20', title: '자동차세', ownerId: 'owner-me', memo: '', todo: ['고지서 확인', '납부'], refIds: [] }
+const spare = { id: 'owner-new', name: '자녀' }
+const withSpare = applyMutation(DEMO, { type: 'saveOwner', owner: spare })
+const withChecks: Portfolio = {
+  ...DEMO,
+  schedules: [schedule],
+  checks: { 'sch-1:0': true, 'sch-1:1': false, 'sch-10:0': true, '2027-01-15:asset-deposit:0': true },
+}
+const others = { 'sch-10:0': true, '2027-01-15:asset-deposit:0': true }
+
+function freeze<T>(value: T): T {
+  if (value && typeof value === 'object') Object.values(value).forEach(freeze)
+  return Object.freeze(value)
+}
+
+const fails = (p: Portfolio, m: Mutation, message: RegExp) => {
+  expect(() => applyMutation(p, m)).toThrow(RuleError)
+  expect(() => applyMutation(p, m)).toThrow(message)
+}
+
+describe('applyMutation save and delete', () => {
+  it('upserts by id', () => {
+    const once = applyMutation(DEMO, { type: 'saveAsset', asset: newAsset })
+    expect(applyMutation(once, { type: 'saveAsset', asset: newAsset }).assets).toHaveLength(DEMO.assets.length + 1)
+    const renamed = applyMutation(once, { type: 'saveAsset', asset: { ...newAsset, name: '바뀐 통장' } })
+    expect(renamed.assets.at(-1)?.name).toBe('바뀐 통장')
+  })
+
+  it('saves loans and goals and keeps their position', () => {
+    const loan: Loan = { ...DEMO.loans[0], balance: 1 }
+    expect(applyMutation(DEMO, { type: 'saveLoan', loan }).loans.map((l) => l.balance)).toEqual([1, 10_000_000])
+    const goal: Goal = { ...DEMO.goals[0], target: 1 }
+    expect(applyMutation(DEMO, { type: 'saveGoal', goal }).goals[0].target).toBe(1)
+  })
+
+  it('does not change the input', () => {
+    const p = freeze(structuredClone(withChecks))
+    const mutations: Mutation[] = [
+      { type: 'saveAsset', asset: { ...newAsset } },
+      { type: 'saveSchedule', schedule: { ...schedule, todo: [] } },
+      { type: 'delete', target: 'schedule', id: 'sch-1' },
+      { type: 'check', key: 'sch-1:1', value: true },
+      { type: 'settings', monthlyExpense: 1 },
+    ]
+    for (const m of mutations) expect(applyMutation(p, m)).not.toBe(p)
+    expect(p).toEqual(withChecks)
+  })
+
+  it('deletes by id and leaves references alone', () => {
+    const p = applyMutation(DEMO, { type: 'delete', target: 'asset', id: 'asset-jeonse' })
+    expect(p.assets).toHaveLength(DEMO.assets.length - 1)
+    expect(p.loans[0].assetId).toBe('asset-jeonse')
+    expect(applyMutation(DEMO, { type: 'delete', target: 'goal', id: 'goal-net' }).goals).toHaveLength(2)
+  })
+
+  it('stores a linked goal under the owner of its item and keeps it in step', () => {
+    const goal: Goal = { id: 'g', type: 'asset', refId: 'asset-installment', name: '적금', target: 1, scope: 'all', memo: '' }
+    const saved = applyMutation(DEMO, { type: 'saveGoal', goal })
+    expect(saved.goals.at(-1)?.scope).toBe('owner-spouse')
+    const asset = DEMO.assets.find((a) => a.id === 'asset-installment')!
+    const moved = applyMutation(saved, { type: 'saveAsset', asset: { ...asset, ownerId: 'owner-joint' } })
+    expect(moved.goals.at(-1)?.scope).toBe('owner-joint')
+    const loanMoved = applyMutation(DEMO, { type: 'saveLoan', loan: { ...DEMO.loans[1], ownerId: 'owner-joint' } })
+    expect(loanMoved.goals[2].scope).toBe('owner-joint')
+  })
+})
+
+describe('applyMutation schedules and settings', () => {
+  it('removes the checks of a deleted schedule only', () => {
+    const p = applyMutation(withChecks, { type: 'delete', target: 'schedule', id: 'sch-1' })
+    expect(p.schedules).toEqual([])
+    expect(p.checks).toEqual(others)
+  })
+
+  it('resets checks when the todo list changes', () => {
+    const p = applyMutation(withChecks, { type: 'saveSchedule', schedule: { ...schedule, todo: ['납부'] } })
+    expect(p.checks).toEqual(others)
+  })
+
+  it('keeps checks when the todo list is unchanged', () => {
+    const edited = { ...schedule, title: '자동차세 납부', todo: [...schedule.todo] }
+    expect(applyMutation(withChecks, { type: 'saveSchedule', schedule: edited }).checks).toEqual(withChecks.checks)
+  })
+
+  it('adds a new schedule', () => {
+    expect(applyMutation(DEMO, { type: 'saveSchedule', schedule }).schedules).toEqual([schedule])
+  })
+
+  it('stores checks and the monthly expense', () => {
+    expect(applyMutation(DEMO, { type: 'check', key: 'sch-1:0', value: true }).checks).toEqual({ 'sch-1:0': true })
+    expect(applyMutation(DEMO, { type: 'settings', monthlyExpense: 0 }).settings.monthlyExpense).toBe(0)
+  })
+
+  it('rejects an unusable monthly expense', () => {
+    for (const monthlyExpense of [NaN, Infinity, -1]) fails(DEMO, { type: 'settings', monthlyExpense }, /월 생활비/)
+  })
+})
+
+describe('applyMutation owner rules', () => {
+  it('trims names and renames in place', () => {
+    const p = applyMutation(DEMO, { type: 'saveOwner', owner: { id: 'owner-me', name: '  나  ' } })
+    expect(p.owners.map((o) => o.name)).toEqual(['나', '배우자', '공동'])
+    expect(applyMutation(p, { type: 'saveOwner', owner: p.owners[0] }).owners).toEqual(p.owners)
+  })
+
+  it('rejects empty, reserved and duplicate names', () => {
+    fails(DEMO, { type: 'saveOwner', owner: { ...spare, name: '' } }, /이름을 입력/)
+    fails(DEMO, { type: 'saveOwner', owner: { ...spare, name: '   ' } }, /이름을 입력/)
+    fails(DEMO, { type: 'saveOwner', owner: { ...spare, name: ' 전체 ' } }, /전체/)
+    fails(DEMO, { type: 'saveOwner', owner: { ...spare, name: ' 본인 ' } }, /이미/)
+  })
+
+  it('deletes an unused owner', () => {
+    expect(applyMutation(withSpare, { type: 'delete', target: 'owner', id: spare.id }).owners).toEqual(DEMO.owners)
+  })
+
+  it('keeps owners in use by assets, loans, goals or schedules', () => {
+    const remove: Mutation = { type: 'delete', target: 'owner', id: spare.id }
+    const users: Partial<Portfolio>[] = [
+      { assets: [{ ...newAsset, ownerId: spare.id }] },
+      { loans: [{ ...DEMO.loans[0], ownerId: spare.id }] },
+      { goals: [{ ...DEMO.goals[0], scope: spare.id }] },
+      { schedules: [{ ...schedule, ownerId: spare.id }] },
+    ]
+    for (const user of users) fails({ ...withSpare, ...user }, remove, /사용 중/)
+  })
+
+  it('keeps the last owner', () => {
+    const p: Portfolio = { ...DEMO, owners: [spare], assets: [], loans: [], goals: [] }
+    fails(p, { type: 'delete', target: 'owner', id: spare.id }, /마지막/)
+  })
+
+  it('ignores deleting an unknown owner', () => {
+    expect(applyMutation(DEMO, { type: 'delete', target: 'owner', id: 'gone' }).owners).toEqual(DEMO.owners)
+  })
+})

@@ -1,0 +1,109 @@
+import { goalScope } from './goals'
+import type { Asset, Goal, Loan, Owner, Portfolio, Schedule } from './types'
+
+export type Mutation =
+  | { type: 'saveAsset'; asset: Asset }
+  | { type: 'saveLoan'; loan: Loan }
+  | { type: 'saveGoal'; goal: Goal }
+  | { type: 'saveOwner'; owner: Owner }
+  | { type: 'saveSchedule'; schedule: Schedule }
+  | { type: 'delete'; target: 'asset' | 'loan' | 'goal' | 'owner' | 'schedule'; id: string }
+  | { type: 'check'; key: string; value: boolean }
+  | { type: 'settings'; monthlyExpense: number }
+
+/** 변경 규칙 위반. message는 화면에 그대로 보여준다. */
+export class RuleError extends Error {
+  override name = 'RuleError'
+}
+
+const RESERVED_OWNER_NAME = '전체'
+
+function upsert<T extends { id: string }>(items: T[], item: T): T[] {
+  return items.some((x) => x.id === item.id) ? items.map((x) => (x.id === item.id ? item : x)) : [...items, item]
+}
+
+const without = <T extends { id: string }>(items: T[], id: string) => items.filter((x) => x.id !== id)
+
+/** 항목에 연결한 목표의 범위를 그 항목의 명의에 맞춘다. */
+function followOwner(p: Portfolio, goal: Goal): Goal {
+  const scope = goalScope(p, goal)
+  return scope === goal.scope ? goal : { ...goal, scope }
+}
+
+const syncGoals = (p: Portfolio): Portfolio => ({ ...p, goals: p.goals.map((g) => followOwner(p, g)) })
+
+function saveOwner(p: Portfolio, owner: Owner): Portfolio {
+  const name = owner.name.trim()
+  if (!name) throw new RuleError('명의 이름을 입력해 주세요.')
+  if (name === RESERVED_OWNER_NAME) throw new RuleError(`"${RESERVED_OWNER_NAME}"는 명의 이름으로 쓸 수 없어요.`)
+  if (p.owners.some((o) => o.id !== owner.id && o.name.trim() === name)) throw new RuleError('이미 있는 명의 이름이에요.')
+  return { ...p, owners: upsert(p.owners, { ...owner, name }) }
+}
+
+function deleteOwner(p: Portfolio, id: string): Portfolio {
+  if (!p.owners.some((o) => o.id === id)) return p
+  const used =
+    [...p.assets, ...p.loans, ...p.schedules].some((x) => x.ownerId === id) || p.goals.some((g) => g.scope === id)
+  if (used) throw new RuleError('사용 중인 명의는 삭제할 수 없어요.')
+  if (p.owners.length === 1) throw new RuleError('마지막 명의는 삭제할 수 없어요.')
+  return { ...p, owners: without(p.owners, id) }
+}
+
+/** 체크 키는 `${일정 id}:${순번}` */
+function withoutChecks(checks: Record<string, boolean>, scheduleId: string): Record<string, boolean> {
+  return Object.fromEntries(Object.entries(checks).filter(([key]) => !key.startsWith(`${scheduleId}:`)))
+}
+
+const sameList = (a: string[], b: string[]) => a.length === b.length && a.every((x, i) => x === b[i])
+
+/** 확인할 것이 바뀌면 순번이 어긋나므로 그 일정의 체크를 지운다. */
+function saveSchedule(p: Portfolio, schedule: Schedule): Portfolio {
+  const before = p.schedules.find((s) => s.id === schedule.id)
+  const changed = before !== undefined && !sameList(before.todo, schedule.todo)
+  return {
+    ...p,
+    schedules: upsert(p.schedules, schedule),
+    checks: changed ? withoutChecks(p.checks, schedule.id) : p.checks,
+  }
+}
+
+/** 삭제한 자산·대출을 가리키는 목표·일정·대출의 연결은 그대로 둔다. */
+function remove(p: Portfolio, target: Extract<Mutation, { type: 'delete' }>['target'], id: string): Portfolio {
+  switch (target) {
+    case 'asset':
+      return { ...p, assets: without(p.assets, id) }
+    case 'loan':
+      return { ...p, loans: without(p.loans, id) }
+    case 'goal':
+      return { ...p, goals: without(p.goals, id) }
+    case 'owner':
+      return deleteOwner(p, id)
+    case 'schedule':
+      return { ...p, schedules: without(p.schedules, id), checks: withoutChecks(p.checks, id) }
+  }
+}
+
+/** 입력을 바꾸지 않고 새 Portfolio를 돌려준다. 규칙에 어긋나면 RuleError. */
+export function applyMutation(p: Portfolio, m: Mutation): Portfolio {
+  switch (m.type) {
+    case 'saveAsset':
+      return syncGoals({ ...p, assets: upsert(p.assets, m.asset) })
+    case 'saveLoan':
+      return syncGoals({ ...p, loans: upsert(p.loans, m.loan) })
+    case 'saveGoal':
+      return { ...p, goals: upsert(p.goals, followOwner(p, m.goal)) }
+    case 'saveOwner':
+      return saveOwner(p, m.owner)
+    case 'saveSchedule':
+      return saveSchedule(p, m.schedule)
+    case 'delete':
+      return remove(p, m.target, m.id)
+    case 'check':
+      return { ...p, checks: { ...p.checks, [m.key]: m.value } }
+    case 'settings':
+      if (!Number.isFinite(m.monthlyExpense) || m.monthlyExpense < 0) {
+        throw new RuleError('월 생활비는 0 이상의 숫자로 입력해 주세요.')
+      }
+      return { ...p, settings: { ...p.settings, monthlyExpense: m.monthlyExpense } }
+  }
+}

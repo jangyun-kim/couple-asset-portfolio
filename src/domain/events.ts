@@ -34,6 +34,17 @@ function dayNumber(date: string): number | null {
   return time / DAY_MS
 }
 
+/** YYYY-MM을 이어지는 달 번호로 바꾼다. 형식이 틀리면 null. */
+export function monthNumber(month: string): number | null {
+  const match = /^(\d{4})-(0[1-9]|1[0-2])$/.exec(month)
+  return match ? Number(match[1]) * 12 + Number(match[2]) - 1 : null
+}
+
+/** YYYY-MM-DD가 속한 달 번호. 달력에 없는 날짜는 null. */
+export function monthNumberOfDate(date: string): number | null {
+  return dayNumber(date) === null ? null : monthNumber(date.slice(0, 7))
+}
+
 function assetKind(a: Asset): 'deposit' | 'installment' | 'lease' {
   if (a.category === 'jeonse') return 'lease'
   return a.category === 'savings' && a.kind === '적금' ? 'installment' : 'deposit'
