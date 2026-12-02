@@ -27,6 +27,20 @@ export const goalScope = (p: Portfolio, g: Goal): Scope => linkedItem(p, g)?.own
 export const visibleGoals = (p: Portfolio, scope: Scope): Goal[] =>
   scope === 'all' ? p.goals : p.goals.filter((g) => goalScope(p, g) === scope)
 
+/** 현재 금액을 이루는 자산·대출의 id. 순자산과 직접 입력 목표는 비어 있다. */
+export function goalItemIds(p: Portfolio, g: Goal): string[] {
+  if (g.type === 'category') return inScope(p.assets, g.scope).filter((a) => a.category === g.category).map((a) => a.id)
+  const item = linkedItem(p, g)
+  return item ? [item.id] : []
+}
+
+/** 시세를 알 수 없어 현재 금액에서 빠진 종목 수 */
+export function goalUnpriced(p: Portfolio, g: Goal): number {
+  if (g.type === 'net') return summarize(p, g.scope).unpriced.length
+  const ids = goalItemIds(p, g)
+  return p.assets.filter((a) => ids.includes(a.id) && valueOf(a, p) === null).length
+}
+
 /** 현재 금액(원). 연결한 항목이 없으면 null. 평가할 수 없는 금액은 0. */
 function currentAmount(p: Portfolio, g: Goal): number | null {
   switch (g.type) {

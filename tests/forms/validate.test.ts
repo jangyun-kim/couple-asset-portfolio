@@ -2,7 +2,19 @@ import { describe, expect, it } from 'vitest'
 import { DEMO } from '../../src/data/demoData'
 import { findSheetIssues, fromRows, toRows } from '../../src/data/google/schema'
 import type { Asset, Loan } from '../../src/domain/types'
-import { draftOf, emptyDraft, emptySchedule, validateAsset, validateSchedule, type AssetDraft, type FormKind } from '../../src/forms/validate'
+import {
+  draftOf,
+  emptyDraft,
+  emptyGoal,
+  emptySchedule,
+  goalDraftOf,
+  validateAsset,
+  validateGoal,
+  validateSchedule,
+  type AssetDraft,
+  type FormKind,
+  type GoalDraft,
+} from '../../src/forms/validate'
 
 const draft = (category: FormKind, fields: Partial<AssetDraft> = {}): AssetDraft => ({
   ...emptyDraft('id-new', category, 'owner-me'),
@@ -127,5 +139,59 @@ describe('validateSchedule', () => {
       errors: { title: expect.any(String), date: '날짜를 확인해 주세요', ownerId: expect.any(String) },
     })
     expect(validateSchedule({ ...draft, date: '' })).toMatchObject({ ok: false, errors: { date: '날짜를 입력해 주세요' } })
+  })
+})
+
+describe('validateGoal', () => {
+  const goalDraft = (fields: Partial<GoalDraft> = {}): GoalDraft => ({
+    ...emptyGoal('goal-new', 'all'),
+    name: '목표',
+    target: '1,000',
+    ...fields,
+  })
+  const goalOf = (d: GoalDraft) => {
+    const result = validateGoal(d)
+    if (!result.ok) throw new Error(JSON.stringify(result.errors))
+    return result.goal
+  }
+  const goalErrors = (d: GoalDraft) => {
+    const result = validateGoal(d)
+    return result.ok ? [] : Object.keys(result.errors).sort()
+  }
+
+  it('keeps only the values the method uses', () => {
+    const filled = { category: 'cash' as const, refId: 'loan-credit', current: '5', targetMonth: ' ', memo: ' 메모 ' }
+    expect(goalOf(goalDraft(filled))).toStrictEqual({
+      id: 'goal-new', type: 'net', name: '목표', target: 10_000_000, scope: 'all', memo: '메모',
+    })
+    expect(goalOf(goalDraft({ ...filled, type: 'category' }))).toMatchObject({ category: 'cash' })
+    expect(goalOf(goalDraft({ ...filled, type: 'loan', targetMonth: '2028-12' }))).toMatchObject({
+      refId: 'loan-credit', targetMonth: '2028-12',
+    })
+    expect(goalOf(goalDraft({ ...filled, type: 'manual' }))).toMatchObject({ current: 50_000 })
+    expect(goalOf(goalDraft({ type: 'manual', current: '' }))).toMatchObject({ current: 0 })
+  })
+
+  it('reports what is missing or wrong', () => {
+    expect(goalErrors(goalDraft({ name: ' ', target: '0', scope: '' }))).toEqual(['name', 'scope', 'target'])
+    for (const target of ['', '-1', 'abc', '0.00001']) expect(goalErrors(goalDraft({ target }))).toEqual(['target'])
+    expect(goalErrors(goalDraft({ type: 'asset' }))).toEqual(['refId'])
+    expect(goalErrors(goalDraft({ type: 'manual', current: '-3' }))).toEqual(['current'])
+    for (const targetMonth of ['2028.12', '2028-13', '2028-1']) {
+      expect(goalErrors(goalDraft({ targetMonth }))).toEqual(['targetMonth'])
+    }
+  })
+
+  it('produces goals the sheet reads back unchanged', () => {
+    const goals = (['net', 'category', 'asset', 'loan', 'manual'] as const).map((type, i) =>
+      goalOf(goalDraft({ id: `goal-${i}`, type, refId: 'loan-credit', category: 'cash', current: '0.5', targetMonth: '2028-12' })),
+    )
+    const rows = toRows({ ...DEMO, goals })
+    expect(findSheetIssues(rows)).toEqual([])
+    expect(fromRows(rows, '').goals).toStrictEqual(goals)
+  })
+
+  it('round-trips a stored goal through the form', () => {
+    for (const goal of DEMO.goals) expect(goalOf(goalDraftOf(goal))).toStrictEqual(goal)
   })
 })

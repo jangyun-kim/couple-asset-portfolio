@@ -1,7 +1,17 @@
 import { normalizeTicker } from '../data/google/schema'
-import { monthNumberOfDate } from '../domain/events'
+import { monthNumber, monthNumberOfDate } from '../domain/events'
 import { parseAmount } from '../domain/format'
-import { KINDS, type Asset, type Category, type Loan, type Market, type Schedule } from '../domain/types'
+import {
+  KINDS,
+  type Asset,
+  type Category,
+  type Goal,
+  type GoalType,
+  type Loan,
+  type Market,
+  type Schedule,
+  type Scope,
+} from '../domain/types'
 
 export type FormKind = Category | 'loan'
 
@@ -217,3 +227,92 @@ export function parseExpense(input: string): number | null {
 }
 
 export const expenseInput = (won: number): string => (won > 0 ? toMan(won) : '')
+
+/** 목표 입력 창의 값. 방식에 없는 값도 들고 있어 방식을 바꿨다 돌아와도 남는다. */
+export interface GoalDraft {
+  id: string
+  type: GoalType
+  name: string
+  /** 만원. 대출 상환은 갚을 총액 */
+  target: string
+  scope: Scope
+  category: Category
+  /** 연결한 자산·대출 id */
+  refId: string
+  /** 만원. 직접 입력의 현재 모은 금액 */
+  current: string
+  /** YYYY-MM */
+  targetMonth: string
+  memo: string
+}
+
+export type GoalErrors = Partial<Record<'name' | 'target' | 'scope' | 'refId' | 'current' | 'targetMonth', string>>
+
+export type GoalValidation = { ok: true; goal: Goal } | { ok: false; errors: GoalErrors }
+
+export const emptyGoal = (id: string, scope: Scope): GoalDraft => ({
+  id,
+  type: 'net',
+  name: '',
+  target: '',
+  scope,
+  category: 'stock',
+  refId: '',
+  current: '',
+  targetMonth: '',
+  memo: '',
+})
+
+export const goalDraftOf = (g: Goal): GoalDraft => ({
+  ...emptyGoal(g.id, g.scope),
+  type: g.type,
+  name: g.name,
+  target: toMan(g.target),
+  ...(g.category ? { category: g.category } : {}),
+  refId: g.refId ?? '',
+  current: toMan(g.current),
+  targetMonth: g.targetMonth ?? '',
+  memo: g.memo,
+})
+
+/** 저장할 목표를 만든다. 방식에 쓰는 값만 담고, 시트에서 다시 읽을 때 버려지는 값은 오류로 돌려준다. */
+export function validateGoal(draft: GoalDraft): GoalValidation {
+  const errors: GoalErrors = {}
+  const { id, type, scope, category, refId } = draft
+  const won = (input: string) => {
+    const parsed = parseAmount(input, MAN)
+    return parsed === null ? null : Math.round(parsed)
+  }
+
+  const name = draft.name.trim()
+  if (!name) errors.name = '목표 이름을 입력해 주세요'
+  const target = won(draft.target) ?? 0
+  if (target <= 0) errors.target = POSITIVE
+  if (!scope) errors.scope = '범위를 골라 주세요'
+
+  const linked = type === 'asset' || type === 'loan'
+  if (linked && !refId) errors.refId = '연결할 항목을 골라 주세요'
+
+  const current = type === 'manual' && draft.current.trim() ? won(draft.current) : 0
+  if (current === null) errors.current = NOT_NEGATIVE
+
+  const targetMonth = draft.targetMonth.trim()
+  if (targetMonth && monthNumber(targetMonth) === null) errors.targetMonth = '목표 시점을 2028-12처럼 입력해 주세요'
+
+  if (Object.keys(errors).length > 0) return { ok: false, errors }
+  return {
+    ok: true,
+    goal: {
+      id,
+      type,
+      name,
+      target,
+      scope,
+      memo: draft.memo.trim(),
+      ...(type === 'category' ? { category } : {}),
+      ...(linked ? { refId } : {}),
+      ...(type === 'manual' ? { current: current ?? 0 } : {}),
+      ...(targetMonth ? { targetMonth } : {}),
+    },
+  }
+}

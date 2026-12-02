@@ -7,8 +7,8 @@ import { CategoryDetail } from './screens/CategoryDetail'
 import { Check } from './screens/Check'
 import { CheckDetail } from './screens/CheckDetail'
 import { EventDetail } from './screens/EventDetail'
+import { GoalDetail } from './screens/GoalDetail'
 import { Home } from './screens/Home'
-import { Placeholder } from './screens/Placeholder'
 import { Plan } from './screens/Plan'
 import { Welcome } from './screens/Welcome'
 import { useOpenForm } from './state/forms'
@@ -35,7 +35,7 @@ function content(nav: Route) {
     case 'event':
       return <EventDetail id={nav.id} />
     case 'goal':
-      return <Placeholder />
+      return <GoalDetail id={nav.id} />
   }
 }
 

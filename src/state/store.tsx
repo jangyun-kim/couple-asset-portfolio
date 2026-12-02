@@ -89,7 +89,8 @@ function restoration(p: Portfolio, target: DeleteTarget, id: string): { name: st
     }
     case 'goal': {
       const goal = find(p.goals)
-      return goal ? { name: goal.name, steps: [{ type: 'saveGoal', goal }] } : null
+      // 목표는 만든 순서로 보여주므로 있던 자리에 되살린다.
+      return goal ? { name: goal.name, steps: [{ type: 'saveGoal', goal, at: p.goals.indexOf(goal) }] } : null
     }
     case 'owner': {
       const owner = find(p.owners)

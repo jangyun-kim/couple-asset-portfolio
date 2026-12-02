@@ -196,6 +196,14 @@ h1.long { font-size: 27px; overflow-wrap: anywhere; }
 .card.dday { text-align: center; }
 .dday .big { color: #af52de; }
 
+/* ---------- 목표 ---------- */
+.card.goal { text-align: center; }
+.goal .state { margin-bottom: 8px; font-weight: 700; }
+.goal .donut { width: 180px; }
+.card.memo { white-space: pre-wrap; overflow-wrap: anywhere; }
+.calc .kv > span { flex: none; }
+.calc .kv > b { min-width: 0; text-align: right; overflow-wrap: anywhere; }
+
 /* ---------- 선택 버튼, 스위치 ---------- */
 .seg { display: flex; border-radius: 99px; padding: 3px; margin-bottom: 14px; overflow-x: auto; }
 .seg button { flex: 1 0 auto; min-width: 62px; white-space: nowrap; border: 0; background: transparent; border-radius: 99px; padding: 6px 10px; font-size: 13px; cursor: pointer; }

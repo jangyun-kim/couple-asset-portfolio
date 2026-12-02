@@ -3,12 +3,23 @@ import type { MetricId } from '../domain/metrics'
 import type { Market } from '../domain/types'
 import { FormContext, type FormRequest } from '../state/forms'
 import { useStore, type Route } from '../state/store'
-import { useToast } from '../ui/Toast'
 import { AssetForm } from './AssetForm'
+import { GoalForm } from './GoalForm'
 import { OwnerEditor } from './OwnerEditor'
 import { ScheduleForm } from './ScheduleForm'
 import { SettingsForm } from './SettingsForm'
-import { draftOf, emptyDraft, emptySchedule, scheduleDraftOf, type AssetDraft, type FormKind, type ScheduleDraft } from './validate'
+import {
+  draftOf,
+  emptyDraft,
+  emptyGoal,
+  emptySchedule,
+  goalDraftOf,
+  scheduleDraftOf,
+  type AssetDraft,
+  type FormKind,
+  type GoalDraft,
+  type ScheduleDraft,
+} from './validate'
 
 type Preset = { category: FormKind; market?: Market }
 
@@ -31,13 +42,13 @@ function presetFor(nav: Route): Preset {
 type OpenForm =
   | { kind: 'asset'; initial: AssetDraft; editing: boolean }
   | { kind: 'schedule'; initial: ScheduleDraft; editing: boolean }
+  | { kind: 'goal'; initial: GoalDraft; editing: boolean }
   | { kind: 'owners' }
   | { kind: 'expense' }
 
 /** 입력 창을 열고 닫는다. StoreProvider 안에서 화면을 감싼다. */
 export function FormHost({ children }: { children: ReactNode }) {
   const { data, role, nav, scope } = useStore()
-  const toast = useToast()
   const [form, setForm] = useState<OpenForm | null>(null)
   const close = useCallback(() => setForm(null), [])
 
@@ -48,8 +59,12 @@ export function FormHost({ children }: { children: ReactNode }) {
       case 'owners':
       case 'expense':
         return setForm({ kind: request.kind })
-      case 'goal':
-        return toast('입력 기능은 준비 중입니다')
+      case 'goal': {
+        if (!request.id) return setForm({ kind: 'goal', initial: emptyGoal(crypto.randomUUID(), scope), editing: false })
+        const goal = data.goals.find((g) => g.id === request.id)
+        if (goal) setForm({ kind: 'goal', initial: goalDraftOf(goal), editing: true })
+        return
+      }
       case 'schedule': {
         const schedule = data.schedules.find((s) => s.id === request.id)
         if (schedule) setForm({ kind: 'schedule', initial: scheduleDraftOf(schedule), editing: true })
@@ -80,6 +95,9 @@ export function FormHost({ children }: { children: ReactNode }) {
       )}
       {form?.kind === 'schedule' && (
         <ScheduleForm key={form.initial.id} initial={form.initial} editing={form.editing} onClose={close} />
+      )}
+      {form?.kind === 'goal' && (
+        <GoalForm key={form.initial.id} initial={form.initial} editing={form.editing} onClose={close} />
       )}
       {form?.kind === 'expense' && <SettingsForm onClose={close} />}
       {form?.kind === 'owners' && <OwnerEditor onClose={close} />}

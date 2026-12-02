@@ -121,7 +121,8 @@ describe('plan', () => {
     await click(/^정기예금/)
     expect(dialog()).toHaveAccessibleName('예/적금 수정')
     await click('삭제')
-    expect(heading('일정')).toBeInTheDocument()
+    // 삭제가 반영된 뒤 effect로 돌아가므로 기다린다.
+    expect(await screen.findByRole('heading', { level: 1, name: '일정' })).toBeInTheDocument()
     expect(main()).not.toHaveTextContent('정기예금')
   })
 })
@@ -263,7 +264,7 @@ describe('schedule form', () => {
     await click(/자동차세/)
     await click('일정 수정')
     await click('일정 삭제')
-    expect(heading('일정')).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { level: 1, name: '일정' })).toBeInTheDocument()
     expect(main()).not.toHaveTextContent('자동차세')
     await click('실행 취소')
     await click(/자동차세/)

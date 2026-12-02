@@ -151,7 +151,7 @@ describe('home', () => {
     expect(main()).toHaveTextContent('순자산 3억 만들기84%')
     expect(main()).toHaveTextContent('남은 금액 4,800만원 · 2028.12까지')
     await click(/순자산 3억 만들기/)
-    expect(screen.getByRole('heading', { name: '목표' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: '순자산 3억 만들기' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '자산 추가' })).toBeNull()
     await click('‹ 우리 자산')
 
@@ -206,11 +206,5 @@ describe('home', () => {
     expect(screen.queryByRole('button', { name: '자산 추가' })).toBeNull()
     expect(screen.queryByRole('button', { name: '명의 편집' })).toBeNull()
     expect(screen.queryByRole('button', { name: '+ 목표 추가' })).toBeNull()
-  })
-
-  it('answers the goal button with a placeholder for now', async () => {
-    await open()
-    await click('+ 목표 추가')
-    expect(screen.getByRole('status')).toHaveTextContent('입력 기능은 준비 중입니다')
   })
 })

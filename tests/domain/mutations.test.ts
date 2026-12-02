@@ -71,6 +71,14 @@ describe('applyMutation save and delete', () => {
     expect(applyMutation(DEMO, { type: 'delete', target: 'goal', id: 'goal-net' }).goals).toHaveLength(2)
   })
 
+  it('puts a restored goal back at its place', () => {
+    const goal = DEMO.goals[1]!
+    const removed = applyMutation(DEMO, { type: 'delete', target: 'goal', id: goal.id })
+    const ids = (p: Portfolio) => p.goals.map((g) => g.id)
+    expect(ids(applyMutation(removed, { type: 'saveGoal', goal, at: 1 }))).toEqual(ids(DEMO))
+    expect(ids(applyMutation(DEMO, { type: 'saveGoal', goal, at: 0 }))).toEqual(ids(DEMO))
+  })
+
   it('stores a linked goal under the owner of its item and keeps it in step', () => {
     const goal: Goal = { id: 'g', type: 'asset', refId: 'asset-installment', name: '적금', target: 1, scope: 'all', memo: '' }
     const saved = applyMutation(DEMO, { type: 'saveGoal', goal })

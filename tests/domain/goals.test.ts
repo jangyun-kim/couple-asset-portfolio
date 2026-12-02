@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { DEMO } from '../../src/data/demoData'
-import { goalProgress, visibleGoals } from '../../src/domain/goals'
+import { goalItemIds, goalProgress, goalUnpriced, visibleGoals } from '../../src/domain/goals'
 import { applyMutation } from '../../src/domain/mutations'
 import type { Goal, Portfolio } from '../../src/domain/types'
 
@@ -120,5 +120,30 @@ describe('visibleGoals', () => {
   it('falls back to the stored scope when the link is gone', () => {
     const goal: Goal = { ...base, type: 'loan', refId: 'gone', scope: 'owner-me' }
     expect(visibleGoals({ ...DEMO, goals: [goal] }, 'owner-me')).toEqual([goal])
+  })
+})
+
+describe('goalItemIds', () => {
+  it('lists the items behind the current amount', () => {
+    expect(goalItemIds(DEMO, netGoal)).toEqual([])
+    expect(goalItemIds(DEMO, { ...cashGoal, scope: 'owner-me' })).toEqual(['asset-emergency'])
+    expect(goalItemIds(DEMO, loanGoal)).toEqual(['loan-credit'])
+    expect(goalItemIds(DEMO, { ...base, type: 'asset', refId: 'asset-deposit' })).toEqual(['asset-deposit'])
+    expect(goalItemIds(DEMO, { ...base, type: 'asset', refId: 'gone' })).toEqual([])
+    expect(goalItemIds(DEMO, base)).toEqual([])
+  })
+})
+
+describe('goalUnpriced', () => {
+  const p: Portfolio = { ...DEMO, fx: null }
+
+  it('counts the stocks left out of the current amount', () => {
+    expect(goalUnpriced(p, netGoal)).toBe(2)
+    expect(goalUnpriced(p, { ...netGoal, scope: 'owner-me' })).toBe(1)
+    expect(goalUnpriced(p, { ...base, type: 'category', category: 'stock' })).toBe(2)
+    expect(goalUnpriced(p, cashGoal)).toBe(0)
+    expect(goalUnpriced(p, { ...base, type: 'asset', refId: 'asset-aapl' })).toBe(1)
+    expect(goalUnpriced(p, loanGoal)).toBe(0)
+    expect(goalUnpriced(p, base)).toBe(0)
   })
 })

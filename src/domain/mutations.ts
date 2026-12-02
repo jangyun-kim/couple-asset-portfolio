@@ -4,7 +4,8 @@ import type { Asset, Goal, Loan, Owner, Portfolio, Schedule } from './types'
 export type Mutation =
   | { type: 'saveAsset'; asset: Asset }
   | { type: 'saveLoan'; loan: Loan }
-  | { type: 'saveGoal'; goal: Goal }
+  /** at은 새로 넣을 자리. 삭제한 목표를 제자리에 되살릴 때 쓴다. */
+  | { type: 'saveGoal'; goal: Goal; at?: number }
   | { type: 'saveOwner'; owner: Owner }
   | { type: 'saveSchedule'; schedule: Schedule }
   | { type: 'delete'; target: 'asset' | 'loan' | 'goal' | 'owner' | 'schedule'; id: string }
@@ -18,8 +19,11 @@ export class RuleError extends Error {
 
 const RESERVED_OWNER_NAME = '전체'
 
-function upsert<T extends { id: string }>(items: T[], item: T): T[] {
-  return items.some((x) => x.id === item.id) ? items.map((x) => (x.id === item.id ? item : x)) : [...items, item]
+/** 있는 항목은 제자리에서 바꾸고, 새 항목은 at(없으면 끝)에 넣는다. */
+function upsert<T extends { id: string }>(items: T[], item: T, at = items.length): T[] {
+  return items.some((x) => x.id === item.id)
+    ? items.map((x) => (x.id === item.id ? item : x))
+    : [...items.slice(0, at), item, ...items.slice(at)]
 }
 
 const without = <T extends { id: string }>(items: T[], id: string) => items.filter((x) => x.id !== id)
@@ -108,7 +112,7 @@ export function applyMutation(p: Portfolio, m: Mutation): Portfolio {
     case 'saveLoan':
       return syncGoals({ ...p, loans: upsert(p.loans, m.loan) })
     case 'saveGoal':
-      return { ...p, goals: upsert(p.goals, followOwner(p, m.goal)) }
+      return { ...p, goals: upsert(p.goals, followOwner(p, m.goal), m.at) }
     case 'saveOwner':
       return saveOwner(p, m.owner)
     case 'saveSchedule':

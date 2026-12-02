@@ -56,6 +56,14 @@ export interface Loan {
 
 export type GoalType = 'net' | 'category' | 'asset' | 'loan' | 'manual'
 
+export const GOAL_TYPE_LABEL: Record<GoalType, string> = {
+  net: '순자산',
+  category: '자산 종류',
+  asset: '특정 항목',
+  loan: '대출 상환',
+  manual: '직접 입력',
+}
+
 export interface Goal {
   id: string
   type: GoalType

@@ -1,8 +1,7 @@
 import { useState } from 'react'
 import { events } from '../domain/events'
-import { goalProgress, visibleGoals } from '../domain/goals'
 import { monthChange, trend } from '../domain/trend'
-import type { Category, Goal, Portfolio, Scope } from '../domain/types'
+import type { Category, Portfolio, Scope } from '../domain/types'
 import { byCategory, displayName, HOUSING, inScope, summarize, valueOf } from '../domain/valuation'
 import { useOpenForm } from '../state/forms'
 import { errorMessage, useStore } from '../state/store'
@@ -14,7 +13,8 @@ import { Segmented } from '../ui/Segmented'
 import { Switch } from '../ui/Switch'
 import { useToast } from '../ui/Toast'
 import { TrendChart } from '../ui/TrendChart'
-import { dotDate, META, percent, type Kind } from './meta'
+import { GoalList } from './GoalList'
+import { META, percent, type Kind } from './meta'
 import { EventRow, HideButton, ItemSwipe, OwnerBar, TopItems, UnpricedNotice } from './parts'
 
 const HOUSING_SWITCH = '주거 자산(전세·부동산) 빼고 보기'
@@ -46,7 +46,7 @@ export function Home() {
           <Assets />
           <Debts />
           {scope === 'all' && <Trend />}
-          <Goals />
+          <GoalList />
           <NextEvent />
           <Refresh />
         </>
@@ -244,63 +244,6 @@ function Trend() {
         <TrendChart points={trend(data, today, trendRange)} />
       </div>
     </>
-  )
-}
-
-function Goals() {
-  const { data, scope, role } = useStore()
-  const openForm = useOpenForm()
-  const goals = visibleGoals(data, scope)
-
-  return (
-    <>
-      <h2 className="hd">목표</h2>
-      <List>
-        {goals.map((g) => (
-          <GoalRow key={g.id} goal={g} />
-        ))}
-        {goals.length === 0 && <div className="r mu">아직 목표가 없습니다</div>}
-      </List>
-      {role === 'editor' && (
-        <button type="button" className="del blue" onClick={() => openForm({ kind: 'goal' })}>
-          + 목표 추가
-        </button>
-      )}
-    </>
-  )
-}
-
-function GoalRow({ goal }: { goal: Goal }) {
-  const { data, today, money, go } = useStore()
-  const { status, rate, left } = goalProgress(data, goal, today)
-  const missing = status === 'missingRef'
-  // 달성 전에 반올림으로 100%가 되지 않게 버린다.
-  const shown = Math.floor(rate * 100)
-  const when = goal.targetMonth ? `${dotDate(goal.targetMonth)}까지` : '기한 없음'
-  const summary = missing
-    ? '연결 항목 없음'
-    : status === 'done'
-      ? '목표를 달성했습니다 · 달성'
-      : `남은 금액 ${money(left)} · ${status === 'overdue' ? '기한 지남' : when}`
-
-  return (
-    <button type="button" className="r" onClick={() => go({ name: 'goal', id: goal.id })}>
-      <span className="g">
-        <span className="between">
-          <b>{goal.name}</b>
-          {!missing && <b>{shown}%</b>}
-        </span>
-        {!missing && (
-          <span className="pr" aria-hidden="true">
-            <i className={status === 'done' ? 'done' : undefined} style={{ width: `${shown}%` }} />
-          </span>
-        )}
-        <span className="mu">{summary}</span>
-      </span>
-      <span className="chev" aria-hidden="true">
-        ›
-      </span>
-    </button>
   )
 }
 
