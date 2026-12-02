@@ -142,14 +142,6 @@ describe('asset form', () => {
     expect(screen.getByRole('button', { name: '구분 해외' })).toBeInTheDocument()
   })
 
-  it('keeps the plan tab button as a placeholder', async () => {
-    await open()
-    await click('일정')
-    await click('일정 추가')
-    expect(screen.queryByRole('dialog')).toBeNull()
-    expect(screen.getByRole('status')).toHaveTextContent('입력 기능은 준비 중입니다')
-  })
-
   it('is dirty only while the values differ', async () => {
     await open()
     await click('자산 추가')

@@ -15,12 +15,20 @@ export interface PlanEvent {
   /** 자산·대출 id */
   refIds: string[]
   todo: string[]
+  /** 목록에서 뺀 문구가 있을 때, 각 문구의 원래 순번 */
+  todoSlots?: number[]
 }
+
+/** 확인할 것 i번째의 체크 키. 문구를 빼도 남은 문구의 키는 그대로다. */
+export const checkKey = (event: Pick<PlanEvent, 'id' | 'todoSlots'>, i: number): string =>
+  `${event.id}:${event.todoSlots?.[i] ?? i}`
+
+const LOAN_RENEWAL = '대출 연장 조건 확인하기'
 
 const DEFAULT_TODO: Record<Exclude<EventKind, 'custom'>, string[]> = {
   deposit: ['재예치할지, 다른 곳에 쓸지 정하기', '새 예금 금리 비교하기'],
   installment: ['적립금 사용처 정하기'],
-  lease: ['계약 갱신 의사 확인하기', '대출 연장 조건 확인하기', '이사 여부 정하기'],
+  lease: ['계약 갱신 의사 확인하기', LOAN_RENEWAL, '이사 여부 정하기'],
   loan: ['상환할지 연장할지 정하기', '연장 시 금리 확인하기'],
 }
 
@@ -79,7 +87,16 @@ function fromMaturities(p: Portfolio): Draft[] {
       drafts.push(automatic(l.maturity, 'loan', `${l.name} 만기`, l.ownerId, l.id))
     }
   }
+  for (const lease of leases.values()) {
+    if (lease.refIds.length === 1) dropTodo(lease, LOAN_RENEWAL)
+  }
   return drafts
+}
+
+function dropTodo(draft: Draft, text: string): void {
+  const slots = draft.todo.flatMap((t, i) => (t === text ? [] : [i]))
+  draft.todo = slots.map((i) => draft.todo[i]!)
+  draft.todoSlots = slots
 }
 
 function fromSchedules(p: Portfolio): Draft[] {

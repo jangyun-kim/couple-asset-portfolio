@@ -6,7 +6,9 @@ import { useStore, type Route } from '../state/store'
 import { useToast } from '../ui/Toast'
 import { AssetForm } from './AssetForm'
 import { OwnerEditor } from './OwnerEditor'
-import { draftOf, emptyDraft, type AssetDraft, type FormKind } from './validate'
+import { ScheduleForm } from './ScheduleForm'
+import { SettingsForm } from './SettingsForm'
+import { draftOf, emptyDraft, emptySchedule, scheduleDraftOf, type AssetDraft, type FormKind, type ScheduleDraft } from './validate'
 
 type Preset = { category: FormKind; market?: Market }
 
@@ -26,7 +28,11 @@ function presetFor(nav: Route): Preset {
   return { category: 'stock' }
 }
 
-type OpenForm = { kind: 'asset'; initial: AssetDraft; editing: boolean } | { kind: 'owners' }
+type OpenForm =
+  | { kind: 'asset'; initial: AssetDraft; editing: boolean }
+  | { kind: 'schedule'; initial: ScheduleDraft; editing: boolean }
+  | { kind: 'owners' }
+  | { kind: 'expense' }
 
 /** 입력 창을 열고 닫는다. StoreProvider 안에서 화면을 감싼다. */
 export function FormHost({ children }: { children: ReactNode }) {
@@ -37,12 +43,18 @@ export function FormHost({ children }: { children: ReactNode }) {
 
   const open = (request: FormRequest) => {
     if (role !== 'editor') return
-    const pending = () => toast('입력 기능은 준비 중입니다')
+    const ownerId = scope === 'all' ? (data.owners[0]?.id ?? '') : scope
     switch (request.kind) {
       case 'owners':
-        return setForm({ kind: 'owners' })
+      case 'expense':
+        return setForm({ kind: request.kind })
       case 'goal':
-        return pending()
+        return toast('입력 기능은 준비 중입니다')
+      case 'schedule': {
+        const schedule = data.schedules.find((s) => s.id === request.id)
+        if (schedule) setForm({ kind: 'schedule', initial: scheduleDraftOf(schedule), editing: true })
+        return
+      }
       case 'edit': {
         const items = request.target === 'loan' ? data.loans : data.assets
         const item = items.find((x) => x.id === request.id)
@@ -51,9 +63,10 @@ export function FormHost({ children }: { children: ReactNode }) {
       }
       case 'add': {
         // 일정 탭의 + 는 일정 추가다.
-        if (!request.category && (nav.name === 'plan' || nav.name === 'event')) return pending()
+        if (!request.category && (nav.name === 'plan' || nav.name === 'event')) {
+          return setForm({ kind: 'schedule', initial: emptySchedule(crypto.randomUUID(), ownerId), editing: false })
+        }
         const { category, market } = request.category ? { category: request.category, market: request.market } : presetFor(nav)
-        const ownerId = scope === 'all' ? (data.owners[0]?.id ?? '') : scope
         return setForm({ kind: 'asset', initial: emptyDraft(crypto.randomUUID(), category, ownerId, market), editing: false })
       }
     }
@@ -65,6 +78,10 @@ export function FormHost({ children }: { children: ReactNode }) {
       {form?.kind === 'asset' && (
         <AssetForm key={form.initial.id} initial={form.initial} editing={form.editing} onClose={close} />
       )}
+      {form?.kind === 'schedule' && (
+        <ScheduleForm key={form.initial.id} initial={form.initial} editing={form.editing} onClose={close} />
+      )}
+      {form?.kind === 'expense' && <SettingsForm onClose={close} />}
       {form?.kind === 'owners' && <OwnerEditor onClose={close} />}
     </FormContext.Provider>
   )

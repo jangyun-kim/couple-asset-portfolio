@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { DEMO } from '../../src/data/demoData'
-import { dLabel, events } from '../../src/domain/events'
+import { checkKey, dLabel, events } from '../../src/domain/events'
 import type { Portfolio, Schedule } from '../../src/domain/types'
 
 const TODAY = '2026-12-02'
@@ -33,6 +33,16 @@ describe('events', () => {
       ['적립금 사용처 정하기'],
       ['계약 갱신 의사 확인하기', '대출 연장 조건 확인하기', '이사 여부 정하기'],
     ])
+  })
+
+  it('drops the loan todo from a lease without a merged loan, keeping the check keys', () => {
+    const lease = (loans: Portfolio['loans']) => events({ ...DEMO, loans }, 'all', TODAY).find((x) => x.kind === 'lease')!
+    const alone = lease([])
+    expect(alone.todo).toEqual(['계약 갱신 의사 확인하기', '이사 여부 정하기'])
+    expect(alone.todo.map((_, i) => checkKey(alone, i))).toEqual(['2027-09-30:asset-jeonse:0', '2027-09-30:asset-jeonse:2'])
+    expect(lease([{ ...DEMO.loans[0]!, maturity: '2027-10-31' }]).todo).toEqual(alone.todo)
+    const merged = lease(DEMO.loans)
+    expect(merged.todo.map((_, i) => checkKey(merged, i).slice(-1))).toEqual(['0', '1', '2'])
   })
 
   it('keeps past events first', () => {

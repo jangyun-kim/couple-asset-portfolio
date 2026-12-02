@@ -18,3 +18,5 @@ export const META: Record<Kind, { label: string; color: string; icon: string }> 
 export const percent = (part: number, whole: number) => `${(whole > 0 ? (part / whole) * 100 : 0).toFixed(1)}%`
 
 export const dotDate = (date: string) => date.replaceAll('-', '.')
+
+export const decimal = (v: number) => v.toLocaleString('en-US', { maximumFractionDigits: 10 })

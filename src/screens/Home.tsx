@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { dLabel, events, type PlanEvent } from '../domain/events'
+import { events } from '../domain/events'
 import { goalProgress, visibleGoals } from '../domain/goals'
 import { monthChange, trend } from '../domain/trend'
 import type { Category, Goal, Portfolio, Scope } from '../domain/types'
@@ -15,7 +15,7 @@ import { Switch } from '../ui/Switch'
 import { useToast } from '../ui/Toast'
 import { TrendChart } from '../ui/TrendChart'
 import { dotDate, META, percent, type Kind } from './meta'
-import { HideButton, ItemSwipe, OwnerBar, TopItems } from './parts'
+import { EventRow, HideButton, ItemSwipe, OwnerBar, TopItems, UnpricedNotice } from './parts'
 
 const HOUSING_SWITCH = '주거 자산(전세·부동산) 빼고 보기'
 
@@ -99,7 +99,7 @@ function SearchResults({ query }: { query: string }) {
 
 function NetCard() {
   const { data, scope, today, money } = useStore()
-  const { total, debt, net, unpriced } = summarize(data, scope)
+  const { total, debt, net } = summarize(data, scope)
   const change = scope === 'all' ? monthChange(data, today) : null
   const direction = !change || change.amount === 0 ? 'mu' : change.amount > 0 ? 'up' : 'dn'
 
@@ -123,7 +123,7 @@ function NetCard() {
           {money(-debt)}
         </div>
       </div>
-      {unpriced.length > 0 && <div className="mu notice">시세 없는 종목 {unpriced.length}개는 합계에서 뺐습니다</div>}
+      <UnpricedNotice className="mu notice" />
     </div>
   )
 }
@@ -316,25 +316,6 @@ function NextEvent() {
         <EventRow event={next} />
       </List>
     </>
-  )
-}
-
-function EventRow({ event }: { event: PlanEvent }) {
-  const { data, go } = useStore()
-  const custom = event.kind === 'custom'
-  const owner = data.owners.find((o) => o.id === event.ownerId)?.name
-  return (
-    <Row
-      lead={<RowIcon color={custom ? '#ff2d55' : '#af52de'}>D</RowIcon>}
-      title={event.title}
-      sub={[dotDate(event.date), owner, custom ? '직접 추가' : ''].filter(Boolean).join(' · ')}
-      value={dLabel(event.daysLeft)}
-      onClick={() => {
-        // 일정 탭의 상세로 가서, 뒤로 가면 일정 목록이 나온다.
-        go({ name: 'plan' })
-        go({ name: 'event', id: event.id })
-      }}
-    />
   )
 }
 

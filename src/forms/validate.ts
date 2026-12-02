@@ -1,7 +1,7 @@
 import { normalizeTicker } from '../data/google/schema'
 import { monthNumberOfDate } from '../domain/events'
 import { parseAmount } from '../domain/format'
-import { KINDS, type Asset, type Category, type Loan, type Market } from '../domain/types'
+import { KINDS, type Asset, type Category, type Loan, type Market, type Schedule } from '../domain/types'
 
 export type FormKind = Category | 'loan'
 
@@ -153,3 +153,67 @@ export function validateAsset(draft: AssetDraft): Validation {
   const amount = read('amount', MAN, false)
   return done({ ...base, category: draft.category, amount, ...optional('principal', MAN), ...optional('rate', 1) })
 }
+
+/** 일정 입력 창의 값 */
+export interface ScheduleDraft {
+  id: string
+  title: string
+  /** YYYY-MM-DD */
+  date: string
+  ownerId: string
+  memo: string
+  /** 쉼표로 구분한 확인할 것 */
+  todo: string
+  /** 자산·대출 id */
+  refIds: string[]
+}
+
+export type ScheduleErrors = Partial<Record<'title' | 'date' | 'ownerId', string>>
+
+export type ScheduleValidation = { ok: true; schedule: Schedule } | { ok: false; errors: ScheduleErrors }
+
+export const emptySchedule = (id: string, ownerId: string): ScheduleDraft => ({
+  id,
+  title: '',
+  date: '',
+  ownerId,
+  memo: '',
+  todo: '',
+  refIds: [],
+})
+
+export const scheduleDraftOf = (s: Schedule): ScheduleDraft => ({ ...s, todo: s.todo.join(', '), refIds: [...s.refIds] })
+
+const splitTodo = (text: string) =>
+  text
+    .split(',')
+    .map((t) => t.trim())
+    .filter(Boolean)
+
+/**
+ * 저장할 일정을 만든다. 시트에서 다시 읽을 때 버려지는 값은 오류로 돌려준다.
+ * 확인할 것을 고치지 않았으면 before의 목록을 그대로 둔다(쉼표가 든 문구가 나뉘면 체크가 지워진다).
+ */
+export function validateSchedule(draft: ScheduleDraft, before?: Schedule): ScheduleValidation {
+  const errors: ScheduleErrors = {}
+  const title = draft.title.trim()
+  const date = draft.date.trim()
+  if (!title) errors.title = '일정 이름을 입력해 주세요'
+  if (!date) errors.date = '날짜를 입력해 주세요'
+  else if (monthNumberOfDate(date) === null) errors.date = '날짜를 확인해 주세요'
+  if (!draft.ownerId) errors.ownerId = '명의를 골라 주세요'
+  if (Object.keys(errors).length > 0) return { ok: false, errors }
+
+  const todo = before && before.todo.join(', ') === draft.todo ? [...before.todo] : splitTodo(draft.todo)
+  const { id, ownerId, refIds } = draft
+  return { ok: true, schedule: { id, date, title, ownerId, memo: draft.memo.trim(), todo, refIds: [...refIds] } }
+}
+
+/** 월 생활비(만원 입력)를 원으로 바꾼다. 0보다 큰 금액이 아니면 null. */
+export function parseExpense(input: string): number | null {
+  const parsed = parseAmount(input, MAN)
+  const won = parsed === null ? 0 : Math.round(parsed)
+  return won > 0 ? won : null
+}
+
+export const expenseInput = (won: number): string => (won > 0 ? toMan(won) : '')

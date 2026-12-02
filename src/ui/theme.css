@@ -187,6 +187,15 @@ h2.hd { line-height: 1.35; }
 .r.namerow { padding: 0; }
 .namerow .fl { border: 0; }
 
+/* ---------- 점검, 일정 ---------- */
+.card.metric > span { display: block; }
+.card.metric > .between { display: flex; align-items: baseline; }
+.card > .pr { display: block; }
+.card.calc { padding-top: 6px; padding-bottom: 6px; }
+h1.long { font-size: 27px; overflow-wrap: anywhere; }
+.card.dday { text-align: center; }
+.dday .big { color: #af52de; }
+
 /* ---------- 선택 버튼, 스위치 ---------- */
 .seg { display: flex; border-radius: 99px; padding: 3px; margin-bottom: 14px; overflow-x: auto; }
 .seg button { flex: 1 0 auto; min-width: 62px; white-space: nowrap; border: 0; background: transparent; border-radius: 99px; padding: 6px 10px; font-size: 13px; cursor: pointer; }

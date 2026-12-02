@@ -4,17 +4,40 @@ import { createDemoRepository } from './data/demoRepository'
 import type { Repository } from './data/repository'
 import { FormHost } from './forms/FormHost'
 import { CategoryDetail } from './screens/CategoryDetail'
+import { Check } from './screens/Check'
+import { CheckDetail } from './screens/CheckDetail'
+import { EventDetail } from './screens/EventDetail'
 import { Home } from './screens/Home'
 import { Placeholder } from './screens/Placeholder'
+import { Plan } from './screens/Plan'
 import { Welcome } from './screens/Welcome'
 import { useOpenForm } from './state/forms'
-import { routeKey, StoreProvider, useStore } from './state/store'
+import { routeKey, StoreProvider, useStore, type Route } from './state/store'
 import { ProgressBar } from './ui/ProgressBar'
 import { ScrollIndicator } from './ui/ScrollIndicator'
 import { TabBar } from './ui/TabBar'
 import { ToastProvider } from './ui/Toast'
 import { useBlankTap } from './ui/useBlankTap'
 import { usePress } from './ui/usePress'
+
+function content(nav: Route) {
+  switch (nav.name) {
+    case 'home':
+      return <Home />
+    case 'check':
+      return <Check />
+    case 'plan':
+      return <Plan />
+    case 'category':
+      return <CategoryDetail category={nav.category} />
+    case 'metric':
+      return <CheckDetail id={nav.id} />
+    case 'event':
+      return <EventDetail id={nav.id} />
+    case 'goal':
+      return <Placeholder />
+  }
+}
 
 /** 지금 화면. 화면마다 새 컨테이너를 써서 스크롤과 전환이 처음부터 시작한다. */
 function Screen() {
@@ -38,7 +61,7 @@ function Screen() {
 
   return (
     <main key={route} ref={main} className={`screen ${motion}`} onClick={previous ? onBlank : undefined}>
-      {nav.name === 'home' ? <Home /> : nav.name === 'category' ? <CategoryDetail category={nav.category} /> : <Placeholder />}
+      {content(nav)}
     </main>
   )
 }

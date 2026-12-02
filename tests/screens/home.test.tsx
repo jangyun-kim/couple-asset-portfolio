@@ -156,7 +156,7 @@ describe('home', () => {
     await click('‹ 우리 자산')
 
     await click(/정기예금 만기/)
-    expect(screen.getByRole('heading', { name: '일정' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: '정기예금 만기' })).toBeInTheDocument()
     expect(tab()).toHaveTextContent('일정')
     await click('‹ 일정')
     expect(tab()).toHaveTextContent('일정')
@@ -178,7 +178,7 @@ describe('home', () => {
     await click('점검')
     expect(screen.getByRole('heading', { name: '재무 점검' })).toBeInTheDocument()
     expect(tab()).toHaveTextContent('점검')
-    await click('‹ 우리 자산')
+    await click('홈')
     expect(tab()).toHaveTextContent('홈')
   })
 

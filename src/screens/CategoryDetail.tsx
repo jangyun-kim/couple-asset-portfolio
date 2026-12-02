@@ -1,14 +1,13 @@
 import { useState } from 'react'
 import { jeonseComposition, metrics } from '../domain/metrics'
-import type { AmountAsset, Asset, Category, Loan, StockAsset } from '../domain/types'
+import type { AmountAsset, Asset, Category, StockAsset } from '../domain/types'
 import { displayName, inScope, positive, returnRate, stockSummary, summarize, unitPrice, valueOf } from '../domain/valuation'
-import { useOpenForm } from '../state/forms'
 import { useStore } from '../state/store'
 import { Donut, type DonutSegment } from '../ui/Donut'
 import { List, Row, RowIcon } from '../ui/List'
 import { Segmented } from '../ui/Segmented'
-import { dotDate, META, percent, type Kind } from './meta'
-import { BackNav, ItemSwipe, OwnerBar, Rate, tone, TopItems } from './parts'
+import { decimal, META, percent, type Kind } from './meta'
+import { BackNav, ItemSwipe, OwnerBar, Rate, tone, TopItems, useDescribe, useEdit } from './parts'
 
 export function CategoryDetail({ category }: { category: Kind }) {
   return (
@@ -21,38 +20,11 @@ export function CategoryDetail({ category }: { category: Kind }) {
   )
 }
 
-const number = (v: number) => v.toLocaleString('en-US', { maximumFractionDigits: 10 })
-
 const Empty = () => (
   <List>
     <div className="r mu">해당 자산이 없습니다</div>
   </List>
 )
-
-/** 명의, 구분, 금리, 만기, 메모 */
-function useDescribe() {
-  const { data } = useStore()
-  return (item: AmountAsset | Loan) => {
-    const lease = 'category' in item && item.category === 'jeonse'
-    return [
-      data.owners.find((o) => o.id === item.ownerId)?.name,
-      item.kind,
-      item.rate === undefined ? '' : `연 ${item.rate}%`,
-      item.maturity ? `${dotDate(item.maturity)} ${lease ? '계약 만료' : '만기'}` : '',
-      item.memo,
-    ]
-      .filter(Boolean)
-      .join(' · ')
-  }
-}
-
-/** 편집할 수 있으면 행을 눌러 수정한다. */
-function useEdit() {
-  const { role } = useStore()
-  const openForm = useOpenForm()
-  return (target: 'asset' | 'loan', id: string) =>
-    role === 'editor' ? () => openForm({ kind: 'edit', target, id }) : undefined
-}
 
 function Loans() {
   const { data, scope, money } = useStore()
@@ -232,7 +204,7 @@ function Stocks() {
         <div className="amount">{money(valueOf(stock, data) ?? 0)}</div>
         <div className="ln">
           <span className="mu">
-            {data.owners.find((o) => o.id === stock.ownerId)?.name} · {number(stock.quantity)}주
+            {data.owners.find((o) => o.id === stock.ownerId)?.name} · {decimal(stock.quantity)}주
           </span>
           {rate !== null && <Rate value={rate} />}
         </div>
@@ -290,7 +262,7 @@ function Stocks() {
       })}
       <p className="mu hint">
         시세는 지연 시세 ·{' '}
-        {positive(data.fx) ? `원/달러 ${number(data.fx)}원 적용` : '원/달러 환율을 불러오지 못했습니다'}
+        {positive(data.fx) ? `원/달러 ${decimal(data.fx)}원 적용` : '원/달러 환율을 불러오지 못했습니다'}
       </p>
     </>
   )
@@ -306,7 +278,7 @@ function StockRow({ stock }: { stock: StockAsset }) {
 
   const priceText = () => {
     if (price === null) return role === 'editor' ? '시세 없음 · 현재가 입력' : '시세 없음'
-    const amount = hidden ? money(price) : stock.market === 'OVERSEAS' ? `$${number(price)}` : `${number(price)}원`
+    const amount = hidden ? money(price) : stock.market === 'OVERSEAS' ? `$${decimal(price)}` : `${decimal(price)}원`
     const manual = positive(data.quotes[stock.id]) ? '' : ' (직접 입력)'
     // 가격은 있는데 평가금액이 없으면 환율이 없는 것이다.
     return `${amount}${manual}${value === null ? ' · 환율 없음' : ''}`
@@ -317,7 +289,7 @@ function StockRow({ stock }: { stock: StockAsset }) {
       <Row
         lead={<RowIcon color={META.stock.color}>{name.slice(0, 1)}</RowIcon>}
         title={name}
-        sub={[data.owners.find((o) => o.id === stock.ownerId)?.name, `${number(stock.quantity)}주`, priceText()]
+        sub={[data.owners.find((o) => o.id === stock.ownerId)?.name, `${decimal(stock.quantity)}주`, priceText()]
           .filter(Boolean)
           .join(' · ')}
         value={value === null ? undefined : money(value)}

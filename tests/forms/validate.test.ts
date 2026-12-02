@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { DEMO } from '../../src/data/demoData'
 import { findSheetIssues, fromRows, toRows } from '../../src/data/google/schema'
 import type { Asset, Loan } from '../../src/domain/types'
-import { draftOf, emptyDraft, validateAsset, type AssetDraft, type FormKind } from '../../src/forms/validate'
+import { draftOf, emptyDraft, emptySchedule, validateAsset, validateSchedule, type AssetDraft, type FormKind } from '../../src/forms/validate'
 
 const draft = (category: FormKind, fields: Partial<AssetDraft> = {}): AssetDraft => ({
   ...emptyDraft('id-new', category, 'owner-me'),
@@ -107,5 +107,25 @@ describe('validateAsset', () => {
     const { quotes: _, ...rows } = toRows({ ...DEMO, assets: [asset, cash], loans: [loan] })
     expect(findSheetIssues(rows)).toEqual([])
     expect(fromRows(rows, '')).toMatchObject({ assets: [asset, cash], loans: [loan] })
+  })
+})
+
+describe('validateSchedule', () => {
+  const draft = { ...emptySchedule('s1', 'o1'), title: '세금', date: '2026-12-10' }
+
+  it('splits the todo text and trims the title and memo', () => {
+    const result = validateSchedule({ ...draft, title: ' 세금 ', memo: ' m ', todo: 'a, ,b,', refIds: ['x'] })
+    expect(result).toEqual({
+      ok: true,
+      schedule: { id: 's1', date: '2026-12-10', title: '세금', ownerId: 'o1', memo: 'm', todo: ['a', 'b'], refIds: ['x'] },
+    })
+  })
+
+  it('rejects values the sheet would drop', () => {
+    expect(validateSchedule({ ...draft, title: ' ', date: '2027-02-30', ownerId: '' })).toMatchObject({
+      ok: false,
+      errors: { title: expect.any(String), date: '날짜를 확인해 주세요', ownerId: expect.any(String) },
+    })
+    expect(validateSchedule({ ...draft, date: '' })).toMatchObject({ ok: false, errors: { date: '날짜를 입력해 주세요' } })
   })
 })

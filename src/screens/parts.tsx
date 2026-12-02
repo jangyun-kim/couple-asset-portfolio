@@ -1,11 +1,13 @@
 import type { ReactNode } from 'react'
-import type { Asset } from '../domain/types'
-import { displayName } from '../domain/valuation'
+import { dLabel, type PlanEvent } from '../domain/events'
+import type { Asset, Loan } from '../domain/types'
+import { displayName, summarize, valueOf } from '../domain/valuation'
 import { useOpenForm } from '../state/forms'
 import { useStore, type Route } from '../state/store'
+import { List, Row, RowIcon } from '../ui/List'
 import { Segmented } from '../ui/Segmented'
 import { SwipeRow } from '../ui/SwipeRow'
-import { META } from './meta'
+import { decimal, dotDate, META, type Kind } from './meta'
 
 const TOP_ITEMS = 3
 
@@ -105,3 +107,110 @@ export function Rate({ value }: { value: number }) {
 }
 
 export const tone = (v: number) => (v > 0 ? 'up' : v < 0 ? 'dn' : 'mu')
+
+/** 명의, 구분, 수량이나 금리, 만기, 메모 */
+export function useDescribe() {
+  const { data } = useStore()
+  return (item: Asset | Loan) => {
+    const lease = 'category' in item && item.category === 'jeonse'
+    return [
+      data.owners.find((o) => o.id === item.ownerId)?.name,
+      item.kind,
+      'quantity' in item ? `${decimal(item.quantity)}주` : '',
+      !('rate' in item) || item.rate === undefined ? '' : `연 ${item.rate}%`,
+      item.maturity ? `${dotDate(item.maturity)} ${lease ? '계약 만료' : '만기'}` : '',
+      item.memo,
+    ]
+      .filter(Boolean)
+      .join(' · ')
+  }
+}
+
+/** 편집할 수 있으면 행을 눌러 수정한다. */
+export function useEdit() {
+  const { role } = useStore()
+  const openForm = useOpenForm()
+  return (target: 'asset' | 'loan', id: string) =>
+    role === 'editor' ? () => openForm({ kind: 'edit', target, id }) : undefined
+}
+
+type Listed = { target: 'asset' | 'loan'; item: Asset | Loan; kind: Kind; amount: string }
+
+/** id로 고른 자산·대출 목록. 없는 id는 건너뛴다. */
+export function ItemList({ ids, empty }: { ids: string[]; empty?: string }) {
+  const { data, money } = useStore()
+  const describe = useDescribe()
+  const edit = useEdit()
+  const items = ids.flatMap((id): Listed[] => {
+    const asset = data.assets.find((a) => a.id === id)
+    if (asset) {
+      const value = valueOf(asset, data)
+      return [{ target: 'asset', item: asset, kind: asset.category, amount: value === null ? '시세 없음' : money(value) }]
+    }
+    const loan = data.loans.find((l) => l.id === id)
+    return loan ? [{ target: 'loan', item: loan, kind: 'loan', amount: money(loan.balance) }] : []
+  })
+
+  return (
+    <List>
+      {items.map(({ target, item, kind, amount }) => (
+        <ItemSwipe key={item.id} target={target} id={item.id}>
+          <Row
+            lead={<RowIcon color={META[kind].color}>{META[kind].icon}</RowIcon>}
+            title={displayName(item, data)}
+            sub={describe(item)}
+            value={amount}
+            onClick={edit(target, item.id)}
+          />
+        </ItemSwipe>
+      ))}
+      {items.length === 0 && empty && <div className="r mu">{empty}</div>}
+    </List>
+  )
+}
+
+/** 시세를 알 수 없어 합계에서 뺀 종목 알림 */
+export function UnpricedNotice({ className }: { className: string }) {
+  const { data, scope } = useStore()
+  const count = summarize(data, scope).unpriced.length
+  return count > 0 ? <div className={className}>시세 없는 종목 {count}개는 합계에서 뺐습니다</div> : null
+}
+
+/** 일정 한 줄. 누르면 일정 탭의 상세로 가고, 직접 추가한 일정은 밀어서 삭제한다. List 바로 아래에 둔다. */
+export function EventRow({ event }: { event: PlanEvent }) {
+  const { data, role, go, remove } = useStore()
+  const custom = event.kind === 'custom'
+  const owner = data.owners.find((o) => o.id === event.ownerId)?.name
+  const row = (
+    <Row
+      lead={<RowIcon color={custom ? '#ff2d55' : '#af52de'}>D</RowIcon>}
+      title={event.title}
+      sub={[dotDate(event.date), owner, custom ? '직접 추가' : ''].filter(Boolean).join(' · ')}
+      value={dLabel(event.daysLeft)}
+      onClick={() => {
+        // 일정 탭의 상세로 가서, 뒤로 가면 일정 목록이 나온다.
+        go({ name: 'plan' })
+        go({ name: 'event', id: event.id })
+      }}
+    />
+  )
+  return custom && role === 'editor' ? <SwipeRow onDelete={() => void remove('schedule', event.id)}>{row}</SwipeRow> : row
+}
+
+/** 선택 표시 동그라미. 선택 여부는 행이 알린다. */
+export function Tick({ on }: { on: boolean }) {
+  return (
+    <span className={on ? 'ck on' : 'ck'} aria-hidden="true">
+      {on ? '✓' : ''}
+    </span>
+  )
+}
+
+/** 지표의 크기를 보여주는 막대 */
+export function MetricBar({ width, color }: { width: number; color: string }) {
+  return (
+    <span className="pr" aria-hidden="true">
+      <i style={{ width: `${width}%`, background: color }} />
+    </span>
+  )
+}

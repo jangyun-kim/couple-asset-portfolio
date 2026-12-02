@@ -21,7 +21,7 @@ export type AssetFormProps = {
 }
 
 export function AssetForm({ initial, editing, onClose }: AssetFormProps) {
-  const { data, mutate, remove, status, nav, tab, go } = useStore()
+  const { data, mutate, remove, status, nav, go } = useStore()
   const toast = useToast()
   const [draft, setDraft] = useState(initial)
   const [errors, setErrors] = useState<DraftErrors>({})
@@ -60,8 +60,9 @@ export function AssetForm({ initial, editing, onClose }: AssetFormProps) {
     }
     onClose()
     toast('저장했습니다')
-    // 홈 탭에서 추가하면 그 종류의 화면을 보여준다. 다른 탭에서는 보던 화면에 머문다.
-    if (!editing && tab === 'home' && !(nav.name === 'category' && nav.category === category)) {
+    // 홈이나 다른 종류 화면에서 추가하면 그 종류의 화면을 보여준다. 그 밖에서는 보던 화면에 머문다.
+    const browsing = nav.name === 'home' || (nav.name === 'category' && nav.category !== category)
+    if (!editing && browsing) {
       go({ name: 'home' })
       go({ name: 'category', category })
     }
