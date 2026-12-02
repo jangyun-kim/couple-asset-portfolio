@@ -53,6 +53,13 @@ describe('사전 테스트 페이지', () => {
     expect(fetchMock.mock.lastCall![0]).toContain('valueInputOption=RAW')
   })
 
+  it('역할 확인이 404면 오류 원문과 함께 뜻을 알려준다', async () => {
+    fetchMock.mockResolvedValueOnce(new Response('File not found', { status: 404 }))
+    click('role')
+    await vi.waitFor(() => expect(logText()).toContain('File not found'))
+    expect(logText()).toContain('파일 선택기로 고르지 않은 파일')
+  })
+
   it('강제 만료 뒤의 오류 원문을 글자로만 보여준다', async () => {
     click('expire')
     fetchMock.mockResolvedValueOnce(new Response('<img src=x> UNAUTHENTICATED', { status: 401 }))

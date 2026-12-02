@@ -269,7 +269,18 @@ async function invite() {
 
 async function checkRole() {
   el('role-status').textContent = '-'
-  const result = await api(`${DRIVE}/${currentSheet()}?fields=capabilities(canEdit)`)
+  let result: any
+  try {
+    result = await api(`${DRIVE}/${currentSheet()}?fields=capabilities(canEdit)`)
+  } catch (error) {
+    if (error instanceof Error && error.message.startsWith('HTTP 404')) {
+      log(
+        '참고: 역할 확인의 404는 파일 선택기로 고르지 않은 파일을 Drive가 볼 수 없다는 뜻일 수 있습니다. ' +
+          '읽기 성공과 쓰기 403으로 판단하세요.',
+      )
+    }
+    throw error
+  }
   const canEdit = result.capabilities?.canEdit
   el('role-status').textContent =
     canEdit === true ? '편집 가능' : canEdit === false ? '보기만 가능' : '알 수 없음'
