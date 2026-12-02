@@ -2,14 +2,14 @@ import type { Asset, Category, Portfolio, Scope, StockAsset } from './types'
 
 const HOUSING: readonly Category[] = ['jeonse', 'realestate']
 
-const inScope = <T extends { ownerId: string }>(items: T[], scope: Scope) =>
+export const inScope = <T extends { ownerId: string }>(items: T[], scope: Scope) =>
   scope === 'all' ? items : items.filter((x) => x.ownerId === scope)
 
 const sum = (values: number[]) => values.reduce((total, v) => total + v, 0)
 
-const positive = (v: number | null | undefined): v is number => v != null && Number.isFinite(v) && v > 0
+export const positive = (v: number | null | undefined): v is number => v != null && Number.isFinite(v) && v > 0
 
-const finiteOrNull = (v: number): number | null => (Number.isFinite(v) ? v : null)
+export const finiteOrNull = (v: number): number | null => (Number.isFinite(v) ? v : null)
 
 /** 해외 가격을 원으로 바꾸는 배율. 환율이 필요한데 없으면 null. */
 function exchangeRate(a: StockAsset, p: Portfolio): number | null {
