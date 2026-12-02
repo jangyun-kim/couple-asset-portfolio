@@ -1,0 +1,140 @@
+/**
+ * Google 시트 저장소. 실제 자산 데이터를 덮어쓰므로, 확실하지 않으면 쓰지 않는다.
+ *
+ * apply는 최신 데이터를 다시 읽어 변경하고 바뀐 탭만 덮어쓴다. snapshots 탭은 Apps Script의 것이라 쓰지 않는다.
+ * 사용자 데이터는 RAW 요청 하나로 먼저 쓰고, quotes 탭의 식은 그 뒤에 USER_ENTERED 요청으로 쓴다.
+ * 식 쓰기만 실패하면 데이터는 저장된 것이므로 성공으로 보고, 다음 apply가 식을 다시 만든다.
+ * 그동안 종목과 맞지 않는 식의 시세는 버린다.
+ */
+import { applyMutation, type Mutation } from '../../domain/mutations'
+import type { Portfolio } from '../../domain/types'
+import { cache } from '../cache'
+import { PermissionError, SheetDataError, type Repository } from '../repository'
+import { createGoogleApi, type Rows } from './api'
+import type { TokenProvider } from './auth'
+import { findSheetIssues, fromRows, quoteRows, TABS, toRows, type SheetIssue, type Tab } from './schema'
+
+/** 앱이 RAW로 쓰는 탭 */
+const DATA_TABS = TABS.filter((tab) => tab !== 'snapshots' && tab !== 'quotes')
+
+/** 명의가 쓰이는지 확인하는 데 필요한 탭. 읽지 못한 행이 있으면 지워도 되는지 알 수 없다. */
+const OWNER_USERS: readonly Tab[] = ['assets', 'loans', 'goals', 'schedules']
+
+const normalizeFormula = (v: unknown) => String(v ?? '').replace(/\s/g, '').toUpperCase()
+
+/** quotes 탭을 비교할 수 있는 글로. 끝의 빈 행은 없는 것으로 본다. */
+function quoteTable(rows: Rows): string {
+  const lines = rows.map((row) => [0, 1, 2].map((i) => normalizeFormula(row[i])))
+  while (lines.length > 0 && lines[lines.length - 1]!.every((c) => c === '')) lines.pop()
+  return JSON.stringify(lines)
+}
+
+/** 시트의 식이 지금의 종목을 조회하는 시세만 남긴다. */
+function trustedQuotes(p: Portfolio, formulas: Rows): Pick<Portfolio, 'quotes' | 'quoteNames'> {
+  const inSheet = new Map<string, string>()
+  for (const row of formulas) {
+    const id = String(row[0] ?? '')
+    if (!inSheet.has(id)) inSheet.set(id, normalizeFormula(row[1]))
+  }
+  const current = new Set(quoteRows(p.assets).flatMap(([id, price]) => (inSheet.get(id!) === normalizeFormula(price) ? [id!] : [])))
+  const keep = <V>(record: Record<string, V>) => Object.fromEntries(Object.entries(record).filter(([id]) => current.has(id)))
+  return { quotes: keep(p.quotes), quoteNames: keep(p.quoteNames) }
+}
+
+/** 빈 값과 없는 값을 같게 보고 키 순서를 무시한 글 */
+function canonical(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonical).join()}]`
+  if (typeof value === 'object' && value !== null) {
+    const entries = Object.entries(value)
+      .filter(([, v]) => v !== undefined && v !== '')
+      .sort(([a], [b]) => (a < b ? -1 : 1))
+    return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${canonical(v)}`).join()}}`
+  }
+  return typeof value === 'number' ? String(value) : JSON.stringify(value)
+}
+
+/** 새 행이 지금 시트보다 짧으면 남는 행을 빈 값으로 덮는다. */
+function padded(rows: Rows, length: number): Rows {
+  const blank = () => rows[0]!.map(() => '')
+  return [...rows, ...Array.from({ length: Math.max(0, length - rows.length) }, blank)]
+}
+
+const refusal = ({ tab, row, reason }: SheetIssue) =>
+  new SheetDataError(`시트의 ${tab} 탭 ${row}행을 확인해 주세요. ${reason} 내용이 지워지지 않게 저장하지 않았어요.`, tab, row)
+
+/** 쓴 값을 다시 읽었을 때 달라지는 항목이 있으면 쓰지 않는다. */
+function assertSurvivesReload(next: Portfolio, rows: ReturnType<typeof toRows>, changed: readonly Exclude<Tab, 'snapshots' | 'quotes'>[]) {
+  const reread = fromRows(rows, next.fetchedAt)
+  for (const tab of changed) {
+    if (canonical(reread[tab]) !== canonical(next[tab])) {
+      throw new SheetDataError(`입력한 값 중에 시트에 저장할 수 없는 것이 있어 저장하지 않았어요(${tab}).`, tab)
+    }
+  }
+}
+
+export function createSheetsRepository(sheetId: string, tokens: TokenProvider, fetchFn: typeof fetch = fetch): Repository {
+  const api = createGoogleApi(sheetId, tokens, fetchFn)
+  let queue: Promise<unknown> = Promise.resolve()
+
+  async function read() {
+    const [rows, formulas] = await Promise.all([api.readValues(), api.readQuoteFormulas()])
+    const data = fromRows(rows, new Date().toISOString())
+    return { rows, formulas, data: { ...data, ...trustedQuotes(data, formulas) } }
+  }
+
+  const role = async () => ((await api.canEdit()) ? 'editor' : 'viewer')
+
+  async function save(m: Mutation): Promise<Portfolio> {
+    if ((await role()) !== 'editor') throw new PermissionError('보기 전용 계정이라 저장할 수 없어요.')
+    const { rows, formulas, data: before } = await read()
+    const next = applyMutation(before, m)
+    const oldRows = toRows(before)
+    const newRows = toRows(next)
+    const changed = DATA_TABS.filter((tab) => JSON.stringify(oldRows[tab]) !== JSON.stringify(newRows[tab]))
+
+    const issues = findSheetIssues(rows)
+    const guarded: readonly Tab[] = m.type === 'delete' && m.target === 'owner' ? [...changed, ...OWNER_USERS] : changed
+    const issue = issues.find((i) => guarded.includes(i.tab))
+    if (issue) throw refusal(issue)
+    assertSurvivesReload(next, newRows, changed)
+
+    // 종목을 다 읽지 못했으면 식을 다시 만들지 않는다.
+    const quotesDue =
+      !issues.some((i) => i.tab === 'assets') &&
+      (JSON.stringify(quoteRows(before.assets)) !== JSON.stringify(quoteRows(next.assets)) ||
+        quoteTable(formulas) !== quoteTable(newRows.quotes))
+
+    if (changed.length > 0) {
+      await api.write(
+        'RAW',
+        changed.map((tab) => ({ tab, values: padded(newRows[tab], rows[tab].length) })),
+      )
+    }
+    if (quotesDue) {
+      const length = Math.max(rows.quotes.length, formulas.length)
+      await api.write('USER_ENTERED', [{ tab: 'quotes', values: padded(newRows.quotes, length) }]).catch(() => {})
+    }
+
+    const saved = { ...next, ...trustedQuotes(next, formulas), fetchedAt: new Date().toISOString() }
+    cache.write(saved)
+    return saved
+  }
+
+  /** 읽고 쓰는 사이에 다른 저장이 끼거나 앞선 불러오기가 캐시를 되돌리지 않게 하나씩 실행한다. */
+  function inOrder<T>(task: () => Promise<T>): Promise<T> {
+    const result = queue.then(task)
+    queue = result.catch(() => {})
+    return result
+  }
+
+  return {
+    role,
+    load: () =>
+      inOrder(async () => {
+        const { data } = await read()
+        cache.write(data)
+        return data
+      }),
+    apply: (m) => inOrder(() => save(m)),
+  }
+}
