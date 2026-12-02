@@ -1,0 +1,274 @@
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
+import { AuthRequiredError, type Repository } from '../data/repository'
+import { formatWon } from '../domain/format'
+import type { MetricId } from '../domain/metrics'
+import { RuleError, type Mutation } from '../domain/mutations'
+import type { Category, Portfolio, Scope } from '../domain/types'
+import { ProgressBar } from '../ui/ProgressBar'
+import type { TabId } from '../ui/TabBar'
+import { useToast } from '../ui/Toast'
+
+export type Route =
+  | { name: 'home' | 'check' | 'plan' }
+  | { name: 'category'; category: Category | 'loan' }
+  | { name: 'metric'; id: MetricId }
+  | { name: 'event'; id: string }
+  | { name: 'goal'; id: string }
+
+export type DeleteTarget = Extract<Mutation, { type: 'delete' }>['target']
+
+export type Motion = 'push' | 'pop' | 'soft'
+
+export type TrendRange = 3 | 6 | 12
+
+export interface Store {
+  data: Portfolio
+  role: 'editor' | 'viewer'
+  /** YYYY-MM-DD */
+  today: string
+  scope: Scope
+  setScope(scope: Scope): void
+  hidden: boolean
+  toggleHidden(): void
+  /** 홈 도넛에서 주거 자산 빼고 보기 */
+  excludeHousing: boolean
+  setExcludeHousing(value: boolean): void
+  trendRange: TrendRange
+  setTrendRange(value: TrendRange): void
+  money(v: number): string
+  status: 'idle' | 'loading' | 'saving'
+  needsAuth: boolean
+  /** 실패하면 reject한다. 알림은 부른 쪽에서 한다. */
+  refresh(): Promise<void>
+  /** 앞선 저장이 끝난 뒤 실행한다. 실패하면 reject한다. 알림은 부른 쪽에서 한다. */
+  mutate(m: Mutation): Promise<void>
+  /** 삭제하고 실행 취소 토스트를 띄운다. 실패도 토스트로 알리며 reject하지 않는다. */
+  remove(target: DeleteTarget, id: string): Promise<void>
+  nav: Route
+  /** nav가 속한 하단 탭 */
+  tab: TabId
+  /** 뒤로 가면 보일 화면. 탭 첫 화면이면 undefined */
+  previous: Route | undefined
+  motion: Motion
+  /** 탭 화면은 그 탭의 처음으로 가고, 세부 화면은 위에 쌓는다. */
+  go(r: Route): void
+  back(): void
+}
+
+const StoreContext = createContext<Store | null>(null)
+
+export function useStore(): Store {
+  const store = useContext(StoreContext)
+  if (!store) throw new Error('StoreProvider가 필요합니다')
+  return store
+}
+
+/** 오류를 화면에 보여줄 문장으로 바꾼다. */
+export function errorMessage(error: unknown, fallback: string): string {
+  if (error instanceof AuthRequiredError) return '다시 로그인해 주세요'
+  return error instanceof RuleError ? error.message : fallback
+}
+
+const isTab = (r: Route): r is { name: TabId } => r.name === 'home' || r.name === 'check' || r.name === 'plan'
+
+export const routeKey = (r: Route): string =>
+  r.name === 'category' ? `category:${r.category}` : 'id' in r ? `${r.name}:${r.id}` : r.name
+
+function localToday(): string {
+  const now = new Date()
+  const two = (n: number) => String(n).padStart(2, '0')
+  return `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}`
+}
+
+/** 삭제 전의 항목을 되살리는 변경 목록. 항목이 없으면 null. */
+function restoration(p: Portfolio, target: DeleteTarget, id: string): { name: string; steps: Mutation[] } | null {
+  const find = <T extends { id: string }>(items: T[]) => items.find((x) => x.id === id)
+  switch (target) {
+    case 'asset': {
+      const asset = find(p.assets)
+      return asset ? { name: asset.name, steps: [{ type: 'saveAsset', asset }] } : null
+    }
+    case 'loan': {
+      const loan = find(p.loans)
+      return loan ? { name: loan.name, steps: [{ type: 'saveLoan', loan }] } : null
+    }
+    case 'goal': {
+      const goal = find(p.goals)
+      return goal ? { name: goal.name, steps: [{ type: 'saveGoal', goal }] } : null
+    }
+    case 'owner': {
+      const owner = find(p.owners)
+      return owner ? { name: owner.name, steps: [{ type: 'saveOwner', owner }] } : null
+    }
+    case 'schedule': {
+      const schedule = find(p.schedules)
+      if (!schedule) return null
+      // 일정을 지우면 체크도 지워지므로 함께 되살린다.
+      const checks = Object.entries(p.checks)
+        .filter(([key]) => key.startsWith(`${id}:`))
+        .map(([key, value]): Mutation => ({ type: 'check', key, value }))
+      return { name: schedule.title, steps: [{ type: 'saveSchedule', schedule }, ...checks] }
+    }
+  }
+}
+
+export type StoreProviderProps = {
+  repository: Repository
+  /** YYYY-MM-DD. 없으면 기기의 오늘 날짜 */
+  today?: string
+  children: ReactNode
+}
+
+export function StoreProvider({ repository, today, children }: StoreProviderProps) {
+  const toast = useToast()
+  const [data, setData] = useState<Portfolio | null>(null)
+  const latest = useRef<Portfolio | null>(null)
+  const [role, setRole] = useState<'editor' | 'viewer'>('viewer')
+  const [selected, setScope] = useState<Scope>('all')
+  const [hidden, setHidden] = useState(false)
+  const [excludeHousing, setExcludeHousing] = useState(false)
+  const [trendRange, setTrendRange] = useState<TrendRange>(6)
+  const [pending, setPending] = useState({ loading: 0, saving: 0 })
+  const [needsAuth, setNeedsAuth] = useState(false)
+  const [failed, setFailed] = useState(false)
+  const [history, setHistory] = useState<{ stack: Route[]; motion: Motion }>({
+    stack: [{ name: 'home' }],
+    motion: 'soft',
+  })
+  const queue = useRef<Promise<unknown>>(Promise.resolve())
+
+  const commit = useCallback((next: Portfolio) => {
+    latest.current = next
+    setData(next)
+  }, [])
+
+  /** 저장과 불러오기를 부른 순서대로 하나씩 실행한다. 앞의 실패는 뒤를 막지 않는다. */
+  const enqueue = useCallback(<T,>(kind: 'loading' | 'saving', task: () => Promise<T>): Promise<T> => {
+    const count = (step: number) => setPending((p) => ({ ...p, [kind]: p[kind] + step }))
+    count(1)
+    const result = queue.current.then(async () => {
+      try {
+        const value = await task()
+        setNeedsAuth(false)
+        return value
+      } catch (error) {
+        if (error instanceof AuthRequiredError) setNeedsAuth(true)
+        throw error
+      } finally {
+        count(-1)
+      }
+    })
+    queue.current = result.catch(() => {})
+    return result
+  }, [])
+
+  const refresh = useCallback(
+    () =>
+      enqueue('loading', async () => {
+        const [nextRole, next] = await Promise.all([repository.role(), repository.load()])
+        setRole(nextRole)
+        commit(next)
+      }),
+    [repository, enqueue, commit],
+  )
+
+  const mutate = useCallback(
+    (m: Mutation) => enqueue('saving', async () => commit(await repository.apply(m))),
+    [repository, enqueue, commit],
+  )
+
+  const remove = useCallback(
+    async (target: DeleteTarget, id: string) => {
+      try {
+        // 앞선 저장이 반영된 내용을 되살릴 수 있게, 차례가 왔을 때 읽는다.
+        const removed = await enqueue('saving', async () => {
+          const found = latest.current && restoration(latest.current, target, id)
+          if (found) commit(await repository.apply({ type: 'delete', target, id }))
+          return found
+        })
+        if (!removed) return
+        toast(`${removed.name} 삭제됨`, {
+          label: '실행 취소',
+          run: () => {
+            Promise.all(removed.steps.map(mutate)).catch((error) => toast(errorMessage(error, '되돌리지 못했습니다')))
+          },
+        })
+      } catch (error) {
+        toast(errorMessage(error, '삭제하지 못했습니다'))
+      }
+    },
+    [repository, enqueue, commit, mutate, toast],
+  )
+
+  const load = useCallback(() => {
+    setFailed(false)
+    refresh().catch(() => setFailed(true))
+  }, [refresh])
+
+  useEffect(load, [load])
+
+  const go = useCallback((r: Route) => {
+    setHistory((h) => {
+      const top = h.stack[h.stack.length - 1]!
+      if (isTab(r)) {
+        if (h.stack.length === 1 && top.name === r.name) return h
+        return { stack: [r], motion: h.stack[0]!.name === r.name ? 'pop' : 'soft' }
+      }
+      return routeKey(top) === routeKey(r) ? h : { stack: [...h.stack, r], motion: 'push' }
+    })
+  }, [])
+
+  const back = useCallback(() => {
+    setHistory((h) => (h.stack.length > 1 ? { stack: h.stack.slice(0, -1), motion: 'pop' } : h))
+  }, [])
+
+  if (!data) {
+    return (
+      <main className="screen">
+        <ProgressBar active={!failed} />
+        {failed ? (
+          <div className="card">
+            <p>{needsAuth ? '다시 로그인해 주세요' : '불러오지 못했습니다'}</p>
+            <button type="button" className="link" onClick={load}>
+              다시 시도
+            </button>
+          </div>
+        ) : (
+          <p className="mu">불러오는 중</p>
+        )}
+      </main>
+    )
+  }
+
+  // 고른 명의가 삭제되면 전체로 보여준다.
+  const scope = data.owners.some((o) => o.id === selected) ? selected : 'all'
+  const { stack, motion } = history
+
+  const store: Store = {
+    data,
+    role,
+    today: today ?? localToday(),
+    scope,
+    setScope,
+    hidden,
+    toggleHidden: () => setHidden((h) => !h),
+    excludeHousing,
+    setExcludeHousing,
+    trendRange,
+    setTrendRange,
+    money: (v) => formatWon(v, { hidden }),
+    status: pending.saving > 0 ? 'saving' : pending.loading > 0 ? 'loading' : 'idle',
+    needsAuth,
+    refresh,
+    mutate,
+    remove,
+    nav: stack[stack.length - 1]!,
+    tab: stack[0]!.name as TabId,
+    previous: stack[stack.length - 2],
+    motion,
+    go,
+    back,
+  }
+
+  return <StoreContext.Provider value={store}>{children}</StoreContext.Provider>
+}
