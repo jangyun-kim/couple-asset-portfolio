@@ -5,6 +5,8 @@
  * 사용자 데이터는 RAW 요청 하나로 먼저 쓰고, quotes 탭의 식은 그 뒤에 USER_ENTERED 요청으로 쓴다.
  * 식 쓰기만 실패하면 데이터는 저장된 것이므로 성공으로 보고, 다음 apply가 식을 다시 만든다.
  * 그동안 종목과 맞지 않는 식의 시세는 버린다.
+ * 저장은 새로 쓴 식의 계산을 기다리지 않는다. 대신 quotesPending이 켜지고, 앱이 잠시 뒤 부르는 settle이
+ * 쓰지 않고 다시 읽어(두 번까지) 새 시세를 채운다. 불러온 시트에 환율이 없을 때(방금 만든 시트)도 같다.
  *
  * lookupQuote는 데이터 탭을 건드리지 않고 숨긴 확인 탭(schema의 LOOKUP_TAB)에만 식을 잠깐 썼다가 지운다.
  */
@@ -94,6 +96,12 @@ const LOOKUP_DELAYS = [500, 1000, 1500]
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
 
+/** 새 시세 식을 쓴 뒤 계산을 기다리며 다시 읽는 최대 횟수(처음 한 번과 다시 한 번) */
+const SETTLE_READS = 2
+
+/** 환율과 식이 있는 모든 종목의 시세가 있다. */
+const hasAllQuotes = (p: Portfolio) => p.fx !== null && quoteRows(p.assets).every(([id]) => p.quotes[id!] !== undefined)
+
 /** 비었거나 지우지 못하고 남은 시세 식. 그 밖의 내용이 있는 칸에는 쓰지 않는다. */
 const isReusable = (row: unknown[]) =>
   row.every((cell) => {
@@ -113,6 +121,8 @@ export function createSheetsRepository(
   let queue: Promise<unknown> = Promise.resolve()
   /** 끝나지 않은 작업의 수 */
   let waiting = 0
+  /** 새로 쓴 시세 식(새 시트면 환율 식)의 계산을 기다리며 settle이 더 읽을 횟수 */
+  let settleReads = 0
 
   async function read() {
     const [rows, formulas] = await Promise.all([api.readValues(), api.readFormulas(FORMULA_TABS)])
@@ -148,14 +158,29 @@ export function createSheetsRepository(
         changed.map((tab) => ({ tab, values: padded(newRows[tab], rows[tab].length) })),
       )
     }
+    let wroteQuotes = false
     if (quotesDue) {
       const length = Math.max(rows.quotes.length, formulas.quotes.length)
-      await api.write('USER_ENTERED', [{ tab: 'quotes', values: padded(newRows.quotes, length) }]).catch(() => {})
+      wroteQuotes = await api.write('USER_ENTERED', [{ tab: 'quotes', values: padded(newRows.quotes, length) }]).then(
+        () => true,
+        () => false,
+      )
     }
 
+    // 방금 쓴 식의 시세는 아직 믿을 수 없으므로 settle이 잠시 뒤 다시 읽는다.
     const saved = { ...next, ...trustedQuotes(next, formulas.quotes), fetchedAt: new Date().toISOString() }
+    if (wroteQuotes && !hasAllQuotes(saved)) settleReads = SETTLE_READS
     cache.write(sheetId, saved, since)
     return saved
+  }
+
+  async function settle(): Promise<Portfolio | null> {
+    if (settleReads === 0) return null
+    settleReads -= 1
+    const { data } = await read()
+    if (hasAllQuotes(data)) settleReads = 0
+    cache.write(sheetId, data, since)
+    return data
   }
 
   /** 읽고 쓰는 사이에 다른 저장이 끼거나 앞선 불러오기가 캐시를 되돌리지 않게 하나씩 실행한다. */
@@ -199,10 +224,14 @@ export function createSheetsRepository(
     load: () =>
       inOrder(async () => {
         const { data } = await read()
+        // 방금 만든 시트는 환율 식이 아직 계산 중일 수 있다.
+        if (data.fx === null) settleReads = SETTLE_READS
         cache.write(sheetId, data, since)
         return data
       }),
     apply: (m) => inOrder(() => save(m)),
+    quotesPending: () => settleReads > 0,
+    settle: () => inOrder(settle),
     lookupQuote: (market, ticker) => inOrder(() => lookup(market, ticker)).catch(() => ({ price: null, name: null })),
   }
 }

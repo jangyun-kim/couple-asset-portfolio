@@ -11,6 +11,16 @@ export interface Repository {
    * 알 수 없는 값은 null이며 reject하지 않는다. 보기 전용 계정에서는 조회하지 않는다.
    */
   lookupQuote?(market: Market, ticker: string): Promise<QuoteLookup>
+  /**
+   * 저장이 새로 쓴 시세 식이나 새 시트의 환율 식이 아직 계산 중일 수 있으면 true.
+   * 그동안 앱은 잠시 뒤 settle로 다시 읽는다.
+   */
+  quotesPending?(): boolean
+  /**
+   * quotesPending이면 시트를 다시 읽어 전체 데이터를 돌려준다. 시트에 쓰지 않는다.
+   * 기다릴 것이 없으면 읽지 않고 null이다. 한 번 기다리기 시작하면 두 번까지만 읽는다.
+   */
+  settle?(): Promise<Portfolio | null>
 }
 
 export interface QuoteLookup {

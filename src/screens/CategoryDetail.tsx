@@ -7,7 +7,7 @@ import { Donut, type DonutSegment } from '../ui/Donut'
 import { List, Row, RowIcon } from '../ui/List'
 import { Segmented } from '../ui/Segmented'
 import { decimal, META, percent, type Kind } from './meta'
-import { BackNav, ItemSwipe, OwnerBar, Rate, tone, TopItems, useDescribe, useEdit } from './parts'
+import { BackNav, ItemSwipe, OwnerBar, Rate, tone, TopItems, UnpricedNotice, useDescribe, useEdit } from './parts'
 
 export function CategoryDetail({ category }: { category: Kind }) {
   return (
@@ -228,6 +228,7 @@ function Stocks() {
             {(summary.rate * 100).toFixed(1)}%)
           </div>
         )}
+        <UnpricedNotice className="mu hint" />
       </div>
       {filter === 'all' && summary.value > 0 && (
         <List>
@@ -269,7 +270,7 @@ function Stocks() {
 }
 
 function StockRow({ stock }: { stock: StockAsset }) {
-  const { data, role, money, hidden } = useStore()
+  const { data, role, money, hidden, quotesLoading } = useStore()
   const edit = useEdit()
   const name = displayName(stock, data)
   const value = valueOf(stock, data)
@@ -277,7 +278,11 @@ function StockRow({ stock }: { stock: StockAsset }) {
   const rate = returnRate(stock, data)
 
   const priceText = () => {
-    if (price === null) return role === 'editor' ? '시세 없음 · 현재가 입력' : '시세 없음'
+    if (price === null) {
+      // 방금 저장한 종목의 시세 식은 계산 중이다. 곧 다시 읽으므로 현재가를 입력하라고 하지 않는다.
+      if (quotesLoading) return '시세 불러오는 중'
+      return role === 'editor' ? '시세 없음 · 현재가 입력' : '시세 없음'
+    }
     const amount = hidden ? money(price) : stock.market === 'OVERSEAS' ? `$${decimal(price)}` : `${decimal(price)}원`
     const manual = positive(data.quotes[stock.id]) ? '' : ' (직접 입력)'
     // 가격은 있는데 평가금액이 없으면 환율이 없는 것이다.

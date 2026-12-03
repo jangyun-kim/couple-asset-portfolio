@@ -61,6 +61,8 @@ export interface Store {
   setTrendRange(value: TrendRange): void
   money(v: number): string
   status: 'idle' | 'loading' | 'saving'
+  /** 저장이 새로 쓴 시세 식의 계산을 기다리며 곧 조용히 다시 읽는다. */
+  quotesLoading: boolean
   needsAuth: boolean
   /** 로그인이 없으면 부른 탭 안에서 로그인 창을 연다. 실패하면 reject한다. 알림은 부른 쪽에서 한다. */
   refresh(): Promise<void>
@@ -133,6 +135,12 @@ function restoration(p: Portfolio, target: DeleteTarget, id: string): { name: st
   }
 }
 
+/**
+ * 새 시세 식을 쓴 저장(또는 환율이 없는 불러오기) 뒤 조용히 다시 읽는 때(ms).
+ * 두 번째는 첫 번째에도 시세가 다 채워지지 않았을 때만 읽는다.
+ */
+export const SETTLE_DELAYS = [2000, 5000] as const
+
 const problemOf = (error: unknown): Problem => ({
   kind: error instanceof SheetAccessError ? 'access' : 'offline',
   message: errorMessage(error, '불러오지 못했습니다'),
@@ -182,11 +190,62 @@ export function StoreProvider({ repository, account, exit, today, children }: St
     motion: 'soft',
   })
   const queue = useRef<Promise<unknown>>(Promise.resolve())
+  const [quotesLoading, setQuotesLoading] = useState(false)
+  const settling = useRef<{ generation: number; timers: ReturnType<typeof setTimeout>[] }>({ generation: 0, timers: [] })
+  const alive = useRef(true)
 
   const commit = useCallback((next: Portfolio) => {
     latest.current = next
     setData(next)
   }, [])
+
+  const stopSettling = useCallback(() => {
+    settling.current.timers.forEach(clearTimeout)
+    settling.current.timers = []
+    setQuotesLoading(false)
+  }, [])
+
+  // 화면이 사라지면(로그아웃, 시트 바꾸기) 기다리던 다시 읽기를 하지 않는다.
+  useEffect(() => {
+    alive.current = true
+    return () => {
+      alive.current = false
+      settling.current.timers.forEach(clearTimeout)
+      settling.current.timers = []
+    }
+  }, [])
+
+  /**
+   * 저장소가 새 시세 식의 계산을 기다리면 잠시 뒤 조용히 다시 읽는다. 저장과 같은 차례 줄에서 읽으므로
+   * 그 뒤의 저장을 덮지 않는다. 실패해도 알리지 않고, 로그인이 만료됐으면 읽지 않는다(로그인 창은 탭에서만 연다).
+   */
+  const settleLater = useCallback(() => {
+    if (!repository.settle || !repository.quotesPending?.()) return
+    settling.current.timers.forEach(clearTimeout)
+    const generation = settling.current.generation + 1
+    const current = () => alive.current && settling.current.generation === generation
+    setQuotesLoading(true)
+    settling.current = {
+      generation,
+      timers: SETTLE_DELAYS.map((delay, i) =>
+        setTimeout(() => {
+          if (!current()) return
+          if (tokens && !tokens.peek()) return stopSettling()
+          const task = queue.current.then(async () => {
+            if (!current()) return
+            try {
+              const next = await repository.settle!()
+              if (next && alive.current) commit(next)
+            } catch {
+              // 다음 불러오기나 새로고침이 다시 읽는다.
+            }
+            if (current() && (i === SETTLE_DELAYS.length - 1 || !repository.quotesPending?.())) stopSettling()
+          })
+          queue.current = task
+        }, delay),
+      ),
+    }
+  }, [repository, tokens, commit, stopSettling])
 
   /**
    * 토큰이 없으면 로그인 창을 연다. 팝업이 막히지 않게 탭에서 부른 함수가 기다리기 전에 부른다.
@@ -235,12 +294,13 @@ export function StoreProvider({ repository, account, exit, today, children }: St
           commit(next)
           setFresh(true)
           setProblem(null)
+          settleLater()
         } catch (error) {
           if (!(error instanceof AuthRequiredError)) setProblem(problemOf(error))
           throw error
         }
       }),
-    [repository, account, enqueue, commit],
+    [repository, account, enqueue, commit, settleLater],
   )
 
   const refresh = useCallback(() => reload(signIn()), [reload, signIn])
@@ -253,6 +313,7 @@ export function StoreProvider({ repository, account, exit, today, children }: St
           commit(await repository.apply(m))
           setFresh(true)
           setProblem(null)
+          settleLater()
           return
         } catch (error) {
           if (error instanceof SheetAccessError) setProblem(problemOf(error))
@@ -268,7 +329,7 @@ export function StoreProvider({ repository, account, exit, today, children }: St
         }
       }
     },
-    [repository, tokens, commit],
+    [repository, tokens, commit, settleLater],
   )
 
   const mutate = useCallback(
@@ -389,6 +450,7 @@ export function StoreProvider({ repository, account, exit, today, children }: St
     setTrendRange,
     money: (v) => formatWon(v, { hidden }),
     status: pending.saving > 0 ? 'saving' : pending.loading > 0 ? 'loading' : 'idle',
+    quotesLoading,
     mutate,
     // 로그인이 없으면 조회가 모두 "시세 없음"이 되므로 확인을 보여주지 않는다.
     lookupQuote: effectiveRole === 'editor' && (!tokens || tokens.peek()) ? lookupQuote : undefined,

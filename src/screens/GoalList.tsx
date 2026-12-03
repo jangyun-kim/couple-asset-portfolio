@@ -19,8 +19,11 @@ export function useGoalView(goal: Goal) {
     unpriced,
     // 갚을 총액보다 잔액이 크면 갚은 금액은 0으로 보여준다.
     current: Math.max(0, progress.current),
-    /** 달성률(%). 계산할 수 없으면 null. 달성 전에 반올림으로 100%가 되지 않게 버린다. */
-    percent: missing || unpriced ? null : Math.floor(progress.rate * 100),
+    /**
+     * 달성률(%). 계산할 수 없으면 null. 달성 전에 반올림으로 100%가 되지 않게 버린다.
+     * 0.29 * 100이 28.999…가 되는 부동소수 오차는 버리기 전에 없앤다.
+     */
+    percent: missing || unpriced ? null : Math.floor(progress.rate * 100 + 1e-10),
   }
 }
 

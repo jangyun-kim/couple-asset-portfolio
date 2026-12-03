@@ -1,12 +1,13 @@
-import { act, render, screen } from '@testing-library/react'
+import { act, cleanup, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { DEMO } from '../../src/data/demoData'
 import { createDemoRepository } from '../../src/data/demoRepository'
 import { AuthRequiredError, type Repository } from '../../src/data/repository'
 import type { Mutation } from '../../src/domain/mutations'
 import type { Asset, Portfolio } from '../../src/domain/types'
-import { StoreProvider, useStore, type Store } from '../../src/state/store'
+import type { Account } from '../../src/state/account'
+import { SETTLE_DELAYS, StoreProvider, useStore, type Store } from '../../src/state/store'
 import { ToastProvider } from '../../src/ui/Toast'
 
 async function setup(repository: Repository = createDemoRepository(DEMO, '2026-12-02')) {
@@ -189,6 +190,120 @@ describe('store', () => {
     expect(screen.getByRole('status')).toHaveTextContent('사용 중인 명의는 삭제할 수 없어요.')
     expect(screen.queryByRole('button', { name: '실행 취소' })).toBeNull()
     expect(store.current.data.owners).toHaveLength(3)
+  })
+
+  describe('quotes that are still being calculated after a save', () => {
+    /** 저장 뒤 시세 식이 계산 중이라고 알리는 저장소. settle은 손으로 정한 결과를 돌려준다. */
+    function settling(result: () => Promise<Portfolio | null>) {
+      const base = createDemoRepository(DEMO, '2026-12-02')
+      let pending = false
+      const settles: number[] = []
+      const repository: Repository = {
+        ...base,
+        async apply(m) {
+          const saved = await base.apply(m)
+          pending = true
+          return { ...saved, quotes: {} }
+        },
+        quotesPending: () => pending,
+        async settle() {
+          settles.push(Date.now())
+          if (!pending) return null
+          pending = false
+          return result()
+        },
+      }
+      return { base, repository, settles }
+    }
+
+    afterEach(() => vi.useRealTimers())
+
+    it('picks up the quotes without user action and says they are loading meanwhile', async () => {
+      const { base, repository, settles } = settling(async () => ({ ...(await base.load()), settings: { monthlyExpense: 9 } }))
+      const store = await setup(repository)
+      vi.useFakeTimers()
+      await act(() => store.current.mutate({ type: 'saveAsset', asset: cash }))
+      expect(store.current.data.quotes).toEqual({})
+      expect(store.current.quotesLoading).toBe(true)
+      expect(settles).toHaveLength(0)
+      await act(() => vi.advanceTimersByTimeAsync(SETTLE_DELAYS[0]!))
+      expect(settles).toHaveLength(1)
+      expect(store.current.data.quotes).toEqual(DEMO.quotes)
+      expect(store.current.data.settings.monthlyExpense).toBe(9)
+      expect(store.current.quotesLoading).toBe(false)
+      await act(() => vi.advanceTimersByTimeAsync(10_000))
+      expect(settles).toHaveLength(1)
+    })
+
+    it('does not let the re-read overwrite a save made while it ran', async () => {
+      let release!: () => void
+      const gate = new Promise<void>((r) => (release = r))
+      const { base, repository } = settling(async () => {
+        const stale = await base.load()
+        await gate
+        return stale
+      })
+      const store = await setup(repository)
+      vi.useFakeTimers()
+      await act(() => store.current.mutate({ type: 'saveAsset', asset: cash }))
+      await act(() => vi.advanceTimersByTimeAsync(SETTLE_DELAYS[0]!))
+      let saving!: Promise<void>
+      act(() => {
+        saving = store.current.mutate({ type: 'settings', monthlyExpense: 5 })
+      })
+      release()
+      await act(() => saving)
+      expect(store.current.data.settings.monthlyExpense).toBe(5)
+    })
+
+    it('stays silent when the re-read fails', async () => {
+      const { repository, settles } = settling(() => Promise.reject(new AuthRequiredError()))
+      const store = await setup(repository)
+      vi.useFakeTimers()
+      await act(() => store.current.mutate({ type: 'saveAsset', asset: cash }))
+      await act(() => vi.advanceTimersByTimeAsync(10_000))
+      expect(settles.length).toBeGreaterThan(0)
+      expect(store.current.needsAuth).toBe(false)
+      expect(store.current.problem).toBeNull()
+      expect(store.current.quotesLoading).toBe(false)
+      expect(screen.getByRole('status')).toHaveTextContent(/^$/)
+    })
+
+    it('does not re-read with an expired login', async () => {
+      const { repository, settles } = settling(async () => null)
+      const tokens = { peek: () => 'token' as string | null, request: async () => 'token', signOut() {} }
+      const account = { tokens, cached: null, invited: false, role: 'editor', rememberRole() {} } as unknown as Account
+      const ref = { current: null as unknown as Store }
+      function Probe() {
+        ref.current = useStore()
+        return <p>ready</p>
+      }
+      render(
+        <ToastProvider>
+          <StoreProvider repository={repository} account={account} today="2026-12-02">
+            <Probe />
+          </StoreProvider>
+        </ToastProvider>,
+      )
+      await screen.findByText('ready')
+      vi.useFakeTimers()
+      await act(() => ref.current.mutate({ type: 'saveAsset', asset: cash }))
+      tokens.peek = () => null
+      await act(() => vi.advanceTimersByTimeAsync(10_000))
+      expect(settles).toHaveLength(0)
+      expect(ref.current.needsAuth).toBe(false)
+      expect(ref.current.quotesLoading).toBe(false)
+    })
+
+    it('does not re-read after the screen is gone (logout)', async () => {
+      const { repository, settles } = settling(async () => null)
+      const store = await setup(repository)
+      vi.useFakeTimers()
+      await act(() => store.current.mutate({ type: 'saveAsset', asset: cash }))
+      cleanup()
+      await vi.advanceTimersByTimeAsync(10_000)
+      expect(settles).toHaveLength(0)
+    })
   })
 
   it('falls back to all when the selected owner disappears', async () => {

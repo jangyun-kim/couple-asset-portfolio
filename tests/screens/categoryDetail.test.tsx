@@ -2,6 +2,7 @@ import { screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 import { DEMO } from '../../src/data/demoData'
+import type { Repository } from '../../src/data/repository'
 import type { Asset } from '../../src/domain/types'
 import { click, demo, dialog, main, open, openCategory, type, viewer } from './helpers'
 
@@ -68,6 +69,34 @@ describe('stock detail', () => {
     await click('저장')
     expect(main()).toHaveTextContent('전체 평가금액6,300만원')
     expect(screen.getByRole('button', { name: /삼성전자/ })).toHaveTextContent('80,000원 (직접 입력)')
+  })
+
+  it('says on the summary card that unpriced stocks are left out', async () => {
+    await open(demo({ quotes: noSamsung() }))
+    await openCategory('주식')
+    expect(main().querySelector('.card.dc')).toHaveTextContent('시세 없는 종목 1개는 합계에서 뺐습니다')
+  })
+
+  it('says the quote is loading, not to type a price, while a new formula is calculated', async () => {
+    const base = demo({ quotes: noSamsung() })
+    let pending = false
+    const repository: Repository = {
+      ...base,
+      apply: async (m) => {
+        const saved = await base.apply(m)
+        pending = true
+        return saved
+      },
+      quotesPending: () => pending,
+      settle: () => new Promise<null>(() => {}),
+    }
+    await open(repository)
+    await openCategory('주식')
+    await userEvent.click(screen.getByRole('button', { name: /삼성전자/ }))
+    await click('저장')
+    const row = screen.getByRole('button', { name: /삼성전자/ })
+    expect(row).toHaveTextContent('시세 불러오는 중')
+    expect(row).not.toHaveTextContent('현재가 입력')
   })
 
   it('names the missing exchange rate', async () => {

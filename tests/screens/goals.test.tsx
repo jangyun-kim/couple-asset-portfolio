@@ -30,6 +30,14 @@ const tapVeil = () => {
 const month = (value: string) => fireEvent.change(screen.getByLabelText('목표 시점(선택)'), { target: { value } })
 
 describe('goal list', () => {
+  it.each([
+    [29_000_000, 100_000_000, '29%'],
+    [57_000_000, 100_000_000, '57%'],
+    [99_990_000, 100_000_000, '99%'],
+  ])('shows %s of %s as %s without float error', async (current, target, shown) => {
+    await open(only({ current, target }))
+    expect(row(/^여행/)).toHaveTextContent(new RegExp(`^여행${shown}`))
+  })
   it('adds several goals and keeps them in creation order', async () => {
     const { repository, apply } = spied()
     await open(repository)

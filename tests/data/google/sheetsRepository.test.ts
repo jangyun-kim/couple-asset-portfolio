@@ -6,7 +6,7 @@ import { createSheetsRepository } from '../../../src/data/google/sheetsRepositor
 import { AuthRequiredError, PermissionError, RequestError, SheetAccessError, SheetDataError } from '../../../src/data/repository'
 import { RuleError } from '../../../src/domain/mutations'
 import type { Asset, Portfolio, StockAsset } from '../../../src/domain/types'
-import { fakeGoogle, fakeTokens, SHEET_ID, TOKEN, typedFormula } from './fakeGoogle'
+import { fakeGoogle, fakeTokens, PRICES, SHEET_ID, TOKEN, typedFormula } from './fakeGoogle'
 
 const SEED: Portfolio = {
   ...DEMO,
@@ -413,8 +413,13 @@ describe('apply and quotes', () => {
     expect(options(google)).toEqual(['RAW', 'USER_ENTERED'])
     expect(google.writes()[1]!.body!.data.map((d) => d.range)).toEqual(['quotes!A1'])
     expect(google.rows('quotes').flat().join()).toContain('KRX:000660')
+    // 저장은 새 식의 계산을 기다리지 않는다. 새 시세는 settle이 다시 읽어 채운다.
     expect(next.quotes).not.toHaveProperty('asset-samsung')
     expect(next.quotes['asset-aapl']).toBe(250)
+    expect(repo.quotesPending!()).toBe(true)
+    const settled = await repo.settle!()
+    expect(settled!.quotes['asset-samsung']).toBe(190_000)
+    expect(settled!.assets[0]).toEqual(hynix)
   })
 
   it('blanks the quote row of a deleted stock', async () => {
@@ -466,5 +471,85 @@ describe('apply and quotes', () => {
     google.state.fail = { raw: 500 }
     await expect(repo.apply({ type: 'saveAsset', asset: hynix })).rejects.toThrow()
     expect(options(google)).toEqual(['RAW'])
+  })
+})
+
+describe('settle after new quote formulas', () => {
+  const hynix: StockAsset = { ...samsung, ticker: '000660' }
+  const reads = (google: ReturnType<typeof fakeGoogle>) => google.calls.filter((c) => c.method === 'GET').length
+
+  it('re-reads the sheet without writing and caches the result', async () => {
+    const { google, repo } = setup()
+    await repo.apply({ type: 'saveAsset', asset: hynix })
+    const writes = google.writes().length
+    const settled = await repo.settle!()
+    expect(settled!.quotes['asset-samsung']).toBe(190_000)
+    expect(settled!.quoteNames['asset-samsung']).toBe('이름 KRX:000660')
+    expect(cache.read(SHEET_ID)).toEqual(settled)
+    expect(google.writes()).toHaveLength(writes)
+    expect(repo.quotesPending!()).toBe(false)
+    const before = reads(google)
+    expect(await repo.settle!()).toBeNull()
+    expect(reads(google)).toBe(before)
+  })
+
+  it('has nothing to wait for after a save that kept the formulas', async () => {
+    const { google, repo } = setup()
+    await repo.apply({ type: 'saveAsset', asset: { ...samsung, quantity: 1 } })
+    expect(repo.quotesPending!()).toBe(false)
+    const before = reads(google)
+    expect(await repo.settle!()).toBeNull()
+    expect(reads(google)).toBe(before)
+  })
+
+  it('reads at most twice for a ticker that cannot be looked up', async () => {
+    const { google, repo } = setup()
+    await repo.apply({ type: 'saveAsset', asset: { ...samsung, ticker: '999999' } })
+    expect((await repo.settle!())!.quotes).not.toHaveProperty('asset-samsung')
+    expect(repo.quotesPending!()).toBe(true)
+    expect((await repo.settle!())!.quotes).not.toHaveProperty('asset-samsung')
+    expect(repo.quotesPending!()).toBe(false)
+    const before = reads(google)
+    expect(await repo.settle!()).toBeNull()
+    expect(reads(google)).toBe(before)
+  })
+
+  it('does not wait when the formula write failed', async () => {
+    const { google, repo } = setup()
+    google.state.fail = { formula: 500 }
+    await repo.apply({ type: 'saveAsset', asset: hynix })
+    expect(repo.quotesPending!()).toBe(false)
+  })
+
+  it('does not rewrite the cache after logout', async () => {
+    const { repo } = setup()
+    await repo.apply({ type: 'saveAsset', asset: hynix })
+    cache.clear()
+    await repo.settle!()
+    expect(cache.read(SHEET_ID)).toBeNull()
+  })
+
+  it('needs a login without sending anything when the token expired', async () => {
+    const { google, tokens, repo } = setup()
+    await repo.apply({ type: 'saveAsset', asset: hynix })
+    tokens.token = null
+    const before = google.calls.length
+    await expect(repo.settle!()).rejects.toBeInstanceOf(AuthRequiredError)
+    expect(google.calls).toHaveLength(before)
+  })
+
+  it('waits for the exchange rate of a sheet that has just been created', async () => {
+    const { google, repo } = setup()
+    const rate = PRICES['CURRENCY:USDKRW']!
+    delete PRICES['CURRENCY:USDKRW']
+    try {
+      expect((await repo.load()).fx).toBeNull()
+      expect(repo.quotesPending!()).toBe(true)
+    } finally {
+      PRICES['CURRENCY:USDKRW'] = rate
+    }
+    expect((await repo.settle!())!.fx).toBe(rate)
+    expect(repo.quotesPending!()).toBe(false)
+    expect(google.writes()).toEqual([])
   })
 })
