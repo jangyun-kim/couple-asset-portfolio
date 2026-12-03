@@ -11,6 +11,8 @@
 | 앱 주소 | `https://jangyun-kim.github.io/couple-asset-portfolio/` |
 | OAuth 승인된 JavaScript 원본 | `https://jangyun-kim.github.io` |
 | API 키 웹사이트 제한 | `https://jangyun-kim.github.io/*` |
+| 개인정보처리방침 주소 | `https://jangyun-kim.github.io/couple-asset-portfolio/privacy.html` |
+| OAuth 승인된 도메인 | `jangyun-kim.github.io` |
 
 Google 콘솔의 메뉴 이름은 바뀔 수 있습니다. 보이지 않으면 콘솔 위쪽 검색창에서 이름으로 찾으세요.
 
@@ -40,7 +42,7 @@ Google 콘솔의 메뉴 이름은 바뀔 수 있습니다. 보이지 않으면 �
    - `https://www.googleapis.com/auth/drive.file` : 앱이 만들었거나 사용자가 선택한 파일만
 
    모든 시트에 접근하는 `spreadsheets` 범위는 앱이 요청하지 않습니다. 전에 추가했다면 지웁니다.
-5. **대상 → 테스트 사용자 → 사용자 추가**에서 로그인할 Google 계정을 모두 등록합니다. 본인 계정과, 초대할 가족의 계정입니다. 게시 상태가 "테스트"이면 여기에 등록한 계정만 로그인할 수 있습니다. 나중에 초대할 사람이 생기면 초대하기 전에 추가합니다. (**앱 게시**로 상태를 "프로덕션"으로 바꾸면 등록하지 않은 계정도 로그인을 시도할 수 있습니다.)
+5. 게시 상태는 여기서 바꾸지 않고, 첫 배포가 끝난 뒤 [7번](#7-앱-게시프로덕션)에서 **프로덕션**으로 게시합니다.
 
 Google의 확인(verification)을 받지 않은 앱은 로그인할 때 "Google에서 확인하지 않은 앱" 경고가 나올 수 있습니다. 본인이 만든 앱이 맞을 때만 계속하세요.
 
@@ -79,11 +81,27 @@ Google의 확인(verification)을 받지 않은 앱은 로그인할 때 "Google�
 3. **Settings → Pages → Build and deployment → Source**를 **GitHub Actions**로 선택합니다.
 4. `main` 브랜치에 push하면 자동으로 배포됩니다. 값을 나중에 넣었다면 다시 배포해야 반영됩니다. **Actions** 탭에서 마지막 배포를 열고 **Re-run all jobs**를 누릅니다.
 
-## 7. 확인
+## 7. 앱 게시(프로덕션)
+
+홈페이지와 개인정보처리방침 주소가 실제로 열려야 하므로 6번의 첫 배포가 끝난 뒤에 합니다.
+
+1. 앱 주소와 개인정보처리방침 주소(위 표)가 브라우저에서 열리는지 확인합니다.
+2. **Google 인증 플랫폼 → 브랜딩**에서 아래를 넣고 저장합니다.
+
+   | 항목 | 값 |
+   |---|---|
+   | 애플리케이션 홈페이지 | `https://jangyun-kim.github.io/couple-asset-portfolio/` |
+   | 개인정보처리방침 링크 | `https://jangyun-kim.github.io/couple-asset-portfolio/privacy.html` |
+   | 승인된 도메인 | `jangyun-kim.github.io` |
+
+   **로고는 올리지 않는 것을 권합니다.** 로고를 올리면 브랜드 확인(verification)이 필요해질 수 있습니다.
+3. **Google 인증 플랫폼 → 대상 → 앱 게시**를 누르고 확인해 게시 상태를 **프로덕션**으로 바꿉니다. 게시하면 로그인할 계정을 하나씩 등록하지 않아도 됩니다.
+
+앱이 요청하는 권한은 `drive.file` 하나지만, Google이 확인(verification)을 요청하지 않는다고 보장할 수는 없습니다. 콘솔에 확인 요청이나 안내가 나오면 내용을 읽고 판단하세요.
+
+## 8. 확인
 
 앱 주소를 열어 **시작하기**를 누르고 로그인하면 새 시트가 만들어집니다(같은 계정으로 전에 만든 시트가 있으면 그것을 엽니다). 이어서 [사용 설정 안내](setup-guide.md)를 따라 월별 기록과 가족 초대를 설정합니다. **시작하기**가 눌리지 않으면 6번의 저장소 변수를 넣은 뒤 다시 배포했는지 확인합니다.
-
-3번의 동의 화면에 주소를 넣어야 하면 홈페이지는 앱 주소, 개인정보처리방침은 `https://jangyun-kim.github.io/couple-asset-portfolio/privacy.html` 입니다.
 
 본 제작 전에 쓴 사전 테스트 페이지는 배포에 포함되지 않습니다. 필요하면 아래처럼 내 컴퓨터에서 `/spike/`를 열 수 있고, 기록 칸은 [spike-results.md](spike-results.md)에 있습니다.
 
@@ -105,7 +123,7 @@ Google의 확인(verification)을 받지 않은 앱은 로그인할 때 "Google�
 | 증상 | 확인할 것 |
 |---|---|
 | `origin_mismatch` | 승인된 JavaScript 원본의 주소가 정확한지 |
-| `access_denied` 또는 로그인 차단 | 게시 상태가 "테스트"라면 테스트 사용자에 그 계정이 있는지 |
+| `access_denied` 또는 로그인 차단 | 7번의 게시 상태가 프로덕션인지, 동의 화면에서 취소하지 않았는지 |
 | `disallowed_useragent` | 메신저 같은 앱 안의 브라우저가 아니라 Safari에서 열었는지 |
 | `SERVICE_DISABLED` 또는 `API has not been used` | 2번의 API를 모두 사용 설정했는지 |
 | 파일 선택기의 API 키 오류 | 5번의 제한 설정과 키 값. 오류 원문을 기록해 둡니다 |
