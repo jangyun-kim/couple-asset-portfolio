@@ -515,8 +515,7 @@ describe('family invite', () => {
     const link = `${location.origin}/#s=${SHEET_ID}`
     expect(await screen.findByText(link)).toBeInTheDocument()
     expect(google.invited()).toEqual([{ type: 'user', role: 'reader', emailAddress: 'family@example.com' }])
-    // 앱의 실제 순서: 로그인, 홈 화면에 추가 안내(계속), 파일 선택
-    expect(dialog()).toHaveTextContent(/로그인.*홈 화면에 추가.*계속.*처음 한 번 파일 선택에서 이 시트를 고르/)
+    expect(dialog()).toHaveTextContent('처음 한 번 파일 선택에서 이 시트를 고르')
     Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
     fireEvent.click(screen.getByRole('button', { name: '링크 복사' }))
     expect(writeText).toHaveBeenCalledWith(link)

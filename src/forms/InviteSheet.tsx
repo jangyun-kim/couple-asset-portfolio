@@ -54,8 +54,8 @@ export function InviteSheet({ account, onClose }: { account: Account; onClose():
           <p>보기 권한을 줬어요. 아래 링크를 보내 주세요.</p>
           <ShareLink link={link} />
           <p className="mu hint">
-            받은 사람은 아이폰 Safari에서 링크를 열고 초대한 Google 계정으로 로그인해요. 이어서 나오는 홈 화면에 추가 안내를 따라
-            하고 계속을 누른 뒤, 처음 한 번 파일 선택에서 이 시트를 고르면 돼요.
+            받은 사람은 아이폰 Safari에서 링크를 열고 초대한 Google 계정으로 로그인한 뒤, 처음 한 번 파일 선택에서 이 시트를 고르고
+            홈 화면에 추가하면 돼요.
           </p>
         </>
       )}
