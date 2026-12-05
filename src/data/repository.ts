@@ -25,6 +25,11 @@ export interface Repository {
    * 기다릴 것이 없으면 읽지 않고 null이다. 한 번 기다리기 시작하면 두 번까지만 읽는다.
    */
   settle?(): Promise<Portfolio | null>
+  /**
+   * 이번 달의 순자산을 월별 기록에 적고, 적었으면 그때의 전체 데이터를 돌려준다.
+   * 마지막으로 읽은 데이터에 적을 것이 없으면 요청 없이 null이다. 못 적어도 null이며 reject하지 않는다.
+   */
+  record?(): Promise<Portfolio | null>
 }
 
 export interface QuoteLookup {

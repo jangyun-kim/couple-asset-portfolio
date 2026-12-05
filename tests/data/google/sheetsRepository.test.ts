@@ -872,3 +872,189 @@ describe('saving an item the other person deleted', () => {
     untouched(google)
   })
 })
+
+describe('recording the monthly net worth', () => {
+  /** 2026-12-05 12:00 (서울) */
+  const AT = Date.parse('2026-12-05T03:00:00Z')
+  const row = ['2026-12', 252_000_000]
+
+  async function loaded(seed: Portfolio = SEED) {
+    const context = setup(seed, () => AT)
+    await context.repo.load()
+    return context
+  }
+
+  it('does nothing before anything was read', async () => {
+    const { google, repo } = setup(SEED, () => AT)
+    expect(await repo.record!()).toBeNull()
+    expect(google.calls).toEqual([])
+  })
+
+  it('adds this month as text, writing only snapshots and releasing the lock in the same request', async () => {
+    const { google, repo } = await loaded()
+    const next = await repo.record!()
+    expect(next?.snapshots.at(-1)).toEqual({ month: '2026-12', net: 252_000_000 })
+    expect(google.written()).toEqual(['snapshots'])
+    expect(google.rows('snapshots').at(-1)).toEqual(row)
+    expect(google.rows('snapshots')).toHaveLength(SEED.snapshots.length + 2)
+    const lockId = google.batches()[0]![0].addSheet.properties.sheetId
+    expect(commits(google)).toHaveLength(1)
+    expect(lastCommit(google).at(-1)).toEqual({ deleteSheet: { sheetId: lockId } })
+    expect(cellsOf(google, 'snapshots').rows.at(-1).values).toEqual([
+      { userEnteredValue: { stringValue: '2026-12' } },
+      { userEnteredValue: { numberValue: 252_000_000 } },
+    ])
+    expect(google.lock()).toBeUndefined()
+    expect(cache.read(SHEET_ID)).toEqual(next)
+  })
+
+  it('sends nothing the second time in the same month', async () => {
+    const { google, repo } = await loaded()
+    await repo.record!()
+    const sent = google.calls.length
+    expect(await repo.record!()).toBeNull()
+    expect(google.calls).toHaveLength(sent)
+    await repo.load()
+    const afterLoad = google.calls.length
+    expect(await repo.record!()).toBeNull()
+    expect(google.calls).toHaveLength(afterLoad)
+    expect(ids(google.rows('snapshots')).filter((month) => month === '2026-12')).toHaveLength(1)
+  })
+
+  it('overwrites the row of this month with the value after a save', async () => {
+    const { google, repo } = await loaded()
+    await repo.record!()
+    await repo.apply({ type: 'saveAsset', asset: NEW })
+    const next = await repo.record!()
+    expect(next?.assets.at(-1)).toEqual(NEW)
+    expect(google.rows('snapshots').filter((r) => r[0] === '2026-12')).toEqual([['2026-12', 252_001_000]])
+  })
+
+  it('does not write what someone else already recorded', async () => {
+    const { google, repo } = await loaded()
+    google.sheet.snapshots.push([...row])
+    expect(await repo.record!()).toBeNull()
+    expect(google.written()).toEqual([])
+    expect(google.lock()).toBeUndefined()
+    const sent = google.calls.length
+    expect(await repo.record!()).toBeNull()
+    expect(google.calls).toHaveLength(sent)
+  })
+
+  it('records the data it reads under the lock, not the data it read earlier', async () => {
+    const { google, repo } = await loaded()
+    google.sheet.assets.find((r) => r[0] === 'asset-gold')![12] = 4_000_000
+    await repo.record!()
+    expect(google.rows('snapshots').at(-1)).toEqual(['2026-12', 253_000_000])
+  })
+
+  it('sends nothing while a stock cannot be valued', async () => {
+    const { google, repo } = await loaded({ ...SEED, assets: [{ ...samsung, ticker: '999999' }] })
+    const sent = google.calls.length
+    expect(await repo.record!()).toBeNull()
+    expect(google.calls).toHaveLength(sent)
+  })
+
+  it('does not write when a stock stopped being valued since it read', async () => {
+    const { google, repo } = await loaded()
+    google.sheet.assets.find((r) => r[0] === 'asset-samsung')![8] = '000660'
+    expect(await repo.record!()).toBeNull()
+    expect(google.written()).toEqual([])
+    expect(google.lock()).toBeUndefined()
+  })
+
+  it.each([
+    ['an unreadable asset', (google: Google): void => void (google.sheet.assets[5]![12] = '2,500만원')],
+    ['an unreadable loan', (google: Google): void => void (google.sheet.loans[1]![5] = '많음')],
+    ['an unreadable snapshot', (google: Google): void => void google.sheet.snapshots.push(['bad', 'row'])],
+    ['a changed snapshots header', (google: Google): void => void (google.sheet.snapshots[0]![0] = '월')],
+    ['a repeated month', (google: Google): void => void google.sheet.snapshots.push(['2026-11', 1])],
+    ['a hand typed formula in snapshots', (google: Google): void => void (google.sheet.snapshots[1]![1] = typedFormula('=1+1', 2))],
+  ])('does not write a sheet with %s', async (_, spoil) => {
+    const { google, repo } = await loaded()
+    spoil(google)
+    const before = structuredClone(google.sheet.snapshots)
+    expect(await repo.record!()).toBeNull()
+    expect(google.written()).toEqual([])
+    expect(google.lock()).toBeUndefined()
+    expect(google.sheet.snapshots).toEqual(before)
+  })
+
+  it('skips without waiting while someone else holds the lock', async () => {
+    const google = fakeGoogle(SEED)
+    const waits: number[] = []
+    const repo = createSheetsRepository(SHEET_ID, fakeTokens(), google.fetchFn, async (ms) => void waits.push(ms), () => AT)
+    await repo.load()
+    google.sheet[LOCK] = [[AT - 1000]]
+    expect(await repo.record!()).toBeNull()
+    expect(waits).toEqual([])
+    expect(google.written()).toEqual([])
+    expect(google.lock()).toEqual([[AT - 1000]])
+  })
+
+  it('does not write for a viewer', async () => {
+    const { google, repo } = await loaded()
+    google.state.canEdit = false
+    expect(await repo.record!()).toBeNull()
+    expect(google.writes()).toEqual([])
+  })
+
+  it.each([
+    ['reading', (google: Google): void => void (google.state.fail.read = 'offline')],
+    ['writing', (google: Google): void => void (google.state.fail.commit = 'offline')],
+    ['locking', (google: Google): void => void (google.state.fail.lock = 500)],
+  ])('stays silent and leaves no lock when %s fails', async (_, spoil) => {
+    const { google, repo } = await loaded()
+    spoil(google)
+    await expect(repo.record!()).resolves.toBeNull()
+    expect(google.written()).toEqual([])
+    expect(google.lock()).toBeUndefined()
+  })
+
+  it('stays silent without a login and sends nothing', async () => {
+    const { google, tokens, repo } = await loaded()
+    tokens.token = null
+    const sent = google.calls.length
+    await expect(repo.record!()).resolves.toBeNull()
+    expect(google.calls).toHaveLength(sent)
+  })
+
+  it('leaves a lock it could not release for the next save to remove', async () => {
+    const { google, repo } = await loaded()
+    google.state.fail = { commit: 'offline', release: 'offline' }
+    await repo.record!()
+    expect(google.lock()).toBeDefined()
+    google.state.fail = {}
+    await repo.apply({ type: 'saveAsset', asset: NEW })
+    expect(ids(google.rows('assets'))).toContain(NEW.id)
+    expect(google.lock()).toBeUndefined()
+  })
+
+  it('does not overwrite someone who took over the lock', async () => {
+    const google = fakeGoogle(SEED)
+    const a = createSheetsRepository(SHEET_ID, fakeTokens(), google.fetchFn, noWait, () => AT)
+    const b = createSheetsRepository(SHEET_ID, fakeTokens(), google.fetchFn, noWait, () => AT + 61_000)
+    await a.load()
+    google.state.before.commit = () => b.apply({ type: 'saveAsset', asset: NEW })
+    expect(await a.record!()).toBeNull()
+    expect(google.written()).toEqual(['assets'])
+    expect(google.lock()).toBeUndefined()
+  })
+
+  it('does not touch the sheet after the cache was cleared (logout, another sheet)', async () => {
+    const { google, repo } = await loaded()
+    cache.clear()
+    const sent = google.calls.length
+    expect(await repo.record!()).toBeNull()
+    expect(google.calls).toHaveLength(sent)
+  })
+
+  it('does not write when logout happens while it is recording', async () => {
+    const { google, repo } = await loaded()
+    google.state.before.read = async () => cache.clear()
+    expect(await repo.record!()).toBeNull()
+    expect(google.written()).toEqual([])
+    expect(google.lock()).toBeUndefined()
+    expect(cache.read(SHEET_ID)).toBeNull()
+  })
+})

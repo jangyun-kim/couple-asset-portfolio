@@ -403,6 +403,133 @@ describe('store', () => {
     })
   })
 
+  describe('recording the monthly net worth', () => {
+    /** 부른 순서를 남기는 저장소. record의 결과는 손으로 정한다. */
+    function recording(result: () => Promise<Portfolio | null> = async () => null, role: 'editor' | 'viewer' = 'editor') {
+      const base = createDemoRepository(DEMO, '2026-12-02')
+      const log: string[] = []
+      const repository: Repository = {
+        ...base,
+        role: async () => role,
+        load: () => (log.push('load'), base.load()),
+        apply: (m) => (log.push('apply'), base.apply(m)),
+        record: () => (log.push('record'), result()),
+      }
+      return { base, repository, log }
+    }
+
+    afterEach(() => vi.useRealTimers())
+
+    it('records after a load and after a save, showing what was recorded', async () => {
+      const { base, repository, log } = recording(async () => ({ ...(await base.load()), snapshots: [{ month: '2026-12', net: 7 }] }))
+      const store = await setup(repository)
+      await tick()
+      expect(log).toEqual(['load', 'record'])
+      expect(store.current.data.snapshots).toEqual([{ month: '2026-12', net: 7 }])
+      await act(() => store.current.mutate({ type: 'saveAsset', asset: cash }))
+      await tick()
+      expect(log).toEqual(['load', 'record', 'apply', 'record'])
+    })
+
+    it('records after the quotes were read again', async () => {
+      const { base, repository, log } = recording()
+      let pending = false
+      repository.apply = async (m) => ((pending = true), base.apply(m))
+      repository.quotesPending = () => pending
+      repository.settle = async () => ((pending = false), log.push('settle'), base.load())
+      const store = await setup(repository)
+      await tick()
+      log.length = 0
+      vi.useFakeTimers()
+      await act(() => store.current.mutate({ type: 'saveAsset', asset: cash }))
+      await act(() => vi.advanceTimersByTimeAsync(SETTLE_DELAYS[0]!))
+      expect(log).toEqual(['record', 'settle', 'record'])
+    })
+
+    it('does not show itself, and a save made meanwhile waits its turn and wins', async () => {
+      let release!: () => void
+      const gate = new Promise<void>((r) => (release = r))
+      let first = true
+      const { base, repository, log } = recording(async () => {
+        if (!first) return null
+        first = false
+        const read = await base.load()
+        await gate
+        return read
+      })
+      const store = await setup(repository)
+      await tick()
+      expect(store.current.status).toBe('idle')
+      let saving!: Promise<void>
+      act(() => {
+        saving = store.current.mutate({ type: 'settings', monthlyExpense: 5 })
+      })
+      await tick()
+      expect(log).not.toContain('apply')
+      release()
+      await act(() => saving)
+      await tick()
+      expect(store.current.data.settings.monthlyExpense).toBe(5)
+    })
+
+    it('does not fail a save or say anything when recording fails', async () => {
+      const { repository, log } = recording(() => Promise.reject(new AuthRequiredError()))
+      const store = await setup(repository)
+      await act(() => store.current.mutate({ type: 'saveAsset', asset: cash }))
+      await tick()
+      await act(() => store.current.mutate({ type: 'settings', monthlyExpense: 3 }))
+      expect(log).toContain('record')
+      expect(store.current.data.settings.monthlyExpense).toBe(3)
+      expect(store.current.needsAuth).toBe(false)
+      expect(store.current.problem).toBeNull()
+      expect(screen.getByRole('status')).toHaveTextContent(/^$/)
+    })
+
+    it('does not record for a viewer', async () => {
+      const { repository, log } = recording(undefined, 'viewer')
+      await setup(repository)
+      await tick()
+      expect(log).toEqual(['load'])
+    })
+
+    it('does not record, or ask to log in, without a login', async () => {
+      const { repository, log } = recording()
+      const request = vi.fn(async () => 'token')
+      const tokens = { peek: () => null, request, signOut() {} }
+      const account = { tokens, cached: DEMO, invited: false, role: 'editor', rememberRole() {} } as unknown as Account
+      render(
+        <ToastProvider>
+          <StoreProvider repository={repository} account={account} today="2026-12-02">
+            <p>ready</p>
+          </StoreProvider>
+        </ToastProvider>,
+      )
+      await tick()
+      expect(log).toEqual(['load'])
+      expect(request).not.toHaveBeenCalled()
+    })
+
+    it('does not record once the screen is gone (logout)', async () => {
+      let release!: () => void
+      const gate = new Promise<void>((r) => (release = r))
+      const { base, repository, log } = recording()
+      repository.apply = async (m) => (await gate, base.apply(m))
+      const store = await setup(repository)
+      await tick()
+      log.length = 0
+      let saving!: Promise<void>
+      act(() => {
+        saving = store.current.mutate({ type: 'saveAsset', asset: cash })
+      })
+      await tick()
+      cleanup()
+      release()
+      await saving
+      await new Promise((r) => setTimeout(r, 0))
+      expect(log).toEqual([])
+    })
+  })
+
   it('falls back to all when the selected owner disappears', async () => {
     const store = await setup()
     await act(() => store.current.mutate({ type: 'saveOwner', owner: { id: 'o4', name: '새 명의' } }))

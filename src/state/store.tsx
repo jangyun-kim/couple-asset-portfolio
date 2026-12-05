@@ -204,6 +204,8 @@ export function StoreProvider({ repository, account, exit, today, children }: St
   const [quotesLoading, setQuotesLoading] = useState(false)
   const settling = useRef<{ generation: number; timers: ReturnType<typeof setTimeout>[] }>({ generation: 0, timers: [] })
   const alive = useRef(true)
+  /** 마지막 불러오기나 저장으로 확인한 권한 */
+  const confirmedRole = useRef<Role>('viewer')
 
   const commit = useCallback((next: Portfolio) => {
     latest.current = next
@@ -227,6 +229,24 @@ export function StoreProvider({ repository, account, exit, today, children }: St
   }, [])
 
   /**
+   * 편집자이면 저장과 같은 차례 줄에서 이번 달 순자산을 조용히 기록한다. 로그인 창은 열지 않고,
+   * 진행 표시나 알림 없이 실패를 넘긴다. 화면이 사라졌으면(로그아웃, 시트 바꾸기) 하지 않는다.
+   */
+  const recordLater = useCallback(() => {
+    const allowed = () => alive.current && confirmedRole.current === 'editor' && (!tokens || !!tokens.peek())
+    if (!repository.record || !allowed()) return
+    queue.current = queue.current.then(async () => {
+      if (!allowed()) return
+      try {
+        const next = await repository.record!()
+        if (next && alive.current) commit(next)
+      } catch {
+        // 다음 불러오기나 저장 뒤에 다시 기록한다.
+      }
+    })
+  }, [repository, tokens, commit])
+
+  /**
    * 저장소가 새 시세 식의 계산을 기다리면 잠시 뒤 조용히 다시 읽는다. 저장과 같은 차례 줄에서 읽으므로
    * 그 뒤의 저장을 덮지 않는다. 실패해도 알리지 않고, 로그인이 만료됐으면 읽지 않는다(로그인 창은 탭에서만 연다).
    */
@@ -246,7 +266,10 @@ export function StoreProvider({ repository, account, exit, today, children }: St
             if (!current()) return
             try {
               const next = await repository.settle!()
-              if (next && alive.current) commit(next)
+              if (next && alive.current) {
+                commit(next)
+                recordLater()
+              }
             } catch {
               // 다음 불러오기나 새로고침이 다시 읽는다.
             }
@@ -256,7 +279,7 @@ export function StoreProvider({ repository, account, exit, today, children }: St
         }, delay),
       ),
     }
-  }, [repository, tokens, commit, stopSettling])
+  }, [repository, tokens, commit, stopSettling, recordLater])
 
   /**
    * 토큰이 없으면 로그인 창을 연다. 팝업이 막히지 않게 탭에서 부른 함수가 기다리기 전에 부른다.
@@ -309,6 +332,7 @@ export function StoreProvider({ repository, account, exit, today, children }: St
             repository.load(),
           ])
           setRole(nextRole)
+          confirmedRole.current = nextRole
           setOwner(owned)
           setEmail(address)
           account?.rememberRole(nextRole)
@@ -316,12 +340,13 @@ export function StoreProvider({ repository, account, exit, today, children }: St
           setFresh(true)
           setProblem(null)
           settleLater()
+          recordLater()
         } catch (error) {
           if (!quiet && !(error instanceof AuthRequiredError)) setProblem(problemOf(error))
           throw error
         }
       }),
-    [repository, account, enqueue, commit, settleLater],
+    [repository, account, enqueue, commit, settleLater, recordLater],
   )
 
   const refresh = useCallback(() => reload(signIn()), [reload, signIn])
@@ -335,6 +360,8 @@ export function StoreProvider({ repository, account, exit, today, children }: St
           setFresh(true)
           setProblem(null)
           settleLater()
+          confirmedRole.current = 'editor'
+          recordLater()
           return
         } catch (error) {
           if (error instanceof SheetAccessError) setProblem(problemOf(error))
@@ -357,7 +384,7 @@ export function StoreProvider({ repository, account, exit, today, children }: St
         }
       }
     },
-    [repository, tokens, commit, settleLater, reload],
+    [repository, tokens, commit, settleLater, recordLater, reload],
   )
 
   const mutate = useCallback(

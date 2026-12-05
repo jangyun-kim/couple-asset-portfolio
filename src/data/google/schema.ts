@@ -1,5 +1,5 @@
 /**
- * Google 시트의 탭·열 구조. 앱(저장소)과 Apps Script(월별 순자산 기록)가 함께 읽으므로 바꾸면 둘 다 고친다.
+ * Google 시트의 탭·열 구조.
  * 모든 탭의 1행은 머리글이고 아래 순서대로 A열부터 쓴다.
  *
  *   owners     id, name, email
@@ -20,8 +20,7 @@
  *
  * 금액은 원(해외 주식의 avgPrice·manualPrice·시세는 달러), 날짜는 YYYY-MM-DD 문자열이다.
  * 데이터 탭은 spreadsheets.batchUpdate의 updateCells로 쓴다. 글은 모두 문자열 값, 수는 수 값이고 식은 quotes 탭의 식만
- * 식으로 쓴다(cells.ts). app_lookup 탭의 식은 USER_ENTERED로 쓴다. 시트에 값을 직접 쓰는 쪽(Apps Script)은
- * 날짜·월·종목코드 칸이 날짜나 숫자로 바뀌지 않게 일반 텍스트로 써야 한다.
+ * 식으로 쓴다(cells.ts). app_lookup 탭의 식은 USER_ENTERED로 쓴다.
  * 줄어든 행은 빈 값으로 덮으므로 읽을 때 빈 행은 건너뛴다.
  *
  * 시트는 valueRenderOption=UNFORMATTED_VALUE, dateTimeRenderOption=FORMATTED_STRING으로 읽는다.

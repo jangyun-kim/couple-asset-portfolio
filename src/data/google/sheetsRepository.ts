@@ -2,7 +2,7 @@
  * Google 시트 저장소. 실제 자산 데이터를 덮어쓰므로, 확실하지 않으면 쓰지 않는다.
  *
  * apply는 시트를 잠근 뒤(lock.ts) 최신 데이터를 다시 읽어 변경하고, 바뀐 탭만 덮어쓴다.
- * snapshots 탭은 Apps Script의 것이라 쓰지 않는다.
+ * snapshots 탭은 apply가 쓰지 않고 record만 쓴다.
  * 바뀐 탭(필요하면 quotes 탭의 식까지)과 잠금 해제는 spreadsheets.batchUpdate 한 요청이다. 그사이 잠금을 넘겨받은
  * 사람이 있으면 내 잠금 탭이 없어 요청 전체가 실패하므로, 남의 저장을 조용히 덮어쓰지 않는다(BusyError).
  * 글은 모두 문자열 값으로 쓰고 식은 quotes 탭의 식만 식으로 쓴다(cells.ts). 종목과 맞지 않는 식의 시세는 버린다.
@@ -10,9 +10,13 @@
  * 저장은 새로 쓴 식의 계산을 기다리지 않는다. 대신 quotesPending이 켜지고, 앱이 잠시 뒤 부르는 settle이
  * 쓰지 않고 다시 읽어(두 번까지) 새 시세를 채운다. 불러온 시트에 환율이 없을 때(방금 만든 시트)도 같다.
  *
+ * record는 이번 달 순자산을 snapshots 탭에만 적는다. 마지막으로 읽은 데이터에 적을 것이 없으면 요청하지 않고,
+ * 있으면 잠근 뒤(기다리지 않는다) 다시 읽어 확실할 때만 쓴다. 실패는 알리지 않는다.
+ *
  * lookupQuote는 데이터 탭을 건드리지 않고 숨긴 확인 탭(schema의 LOOKUP_TAB)에만 식을 잠깐 썼다가 지운다.
  */
 import { applyMutation, type Mutation } from '../../domain/mutations'
+import { monthlyRecord } from '../../domain/record'
 import type { Market, Portfolio } from '../../domain/types'
 import { cache } from '../cache'
 import { BusyError, PermissionError, SheetDataError, type QuoteLookup, type Repository } from '../repository'
@@ -30,6 +34,9 @@ const FORMULA_TABS = [...DATA_TABS, 'quotes'] as const
 
 /** 명의가 쓰이는지 확인하는 데 필요한 탭. 읽지 못한 행이 있으면 지워도 되는지 알 수 없다. */
 const OWNER_USERS: readonly Tab[] = ['assets', 'loans', 'goals', 'schedules']
+
+/** 월별 기록의 바탕이 되거나 그것을 담는 탭. 읽지 못한 것이 있으면 기록하지 않는다. */
+const RECORD_TABS: readonly Tab[] = ['assets', 'loans', 'snapshots']
 
 const normalizeFormula = (v: unknown) => String(v ?? '').replace(/\s/g, '').toUpperCase()
 
@@ -140,28 +147,32 @@ export function createSheetsRepository(
   let settleReads = 0
   /** 풀지 못했을 수 있는 내 잠금 탭. 다음 저장이 먼저 지운다. */
   let leftover: number | null = null
+  /** 마지막으로 읽거나 저장한 데이터. record가 적을 것이 있는지 요청 없이 가린다. */
+  let last: Portfolio | null = null
 
-  async function read() {
-    const [rows, formulas] = await Promise.all([api.readValues(), api.readFormulas(FORMULA_TABS)])
-    const data = fromRows(rows, new Date().toISOString())
-    return { rows, formulas, data: { ...data, ...trustedQuotes(data, formulas.quotes) } }
+  async function read(formulaTabs: readonly Tab[] = FORMULA_TABS) {
+    const [rows, formulas] = await Promise.all([api.readValues(), api.readFormulas(formulaTabs)])
+    const parsed = fromRows(rows, new Date().toISOString())
+    const data = { ...parsed, ...trustedQuotes(parsed, formulas.quotes) }
+    last = data
+    return { rows, formulas, data }
   }
 
   const role = async () => ((await api.canEdit()) ? 'editor' : 'viewer')
 
-  async function save(m: Mutation): Promise<Portfolio> {
-    if ((await role()) !== 'editor') throw new PermissionError('보기 전용 계정이라 저장할 수 없어요.')
+  /** 잠근 채로 work를 한다. work가 쓰는 요청으로 잠금까지 풀었으면(wrote) 두고, 아니면 여기서 푼다. */
+  async function locked<T extends { wrote: boolean }>(retries: readonly number[], work: (lockId: number) => Promise<T>): Promise<T> {
     if (leftover !== null) {
       const stale = leftover
       leftover = null
       await api.batch([releaseRequest(stale)]).catch(() => {})
     }
-    const lock = await acquireLock(api, { now, wait, retries: LOCK_RETRY_MS })
+    const lock = await acquireLock(api, { now, wait, retries })
     let released = false
     try {
-      const { saved, wrote } = await writeLocked(m, lock.sheetId)
-      released = wrote
-      return saved
+      const result = await work(lock.sheetId)
+      released = result.wrote
+      return result
     } finally {
       if (!released) {
         await api.batch([releaseRequest(lock.sheetId)]).catch((error) => {
@@ -170,6 +181,11 @@ export function createSheetsRepository(
         })
       }
     }
+  }
+
+  async function save(m: Mutation): Promise<Portfolio> {
+    if ((await role()) !== 'editor') throw new PermissionError('보기 전용 계정이라 저장할 수 없어요.')
+    return (await locked(LOCK_RETRY_MS, (lockId) => writeLocked(m, lockId))).saved
   }
 
   /** 잠근 채로 다시 읽고 바꿔 쓴다. 썼으면(wrote) 같은 요청이 잠금도 풀었다. 아니면 푸는 것은 부른 쪽의 몫이다. */
@@ -223,6 +239,7 @@ export function createSheetsRepository(
     // 방금 쓴 식의 시세는 아직 믿을 수 없으므로 settle이 잠시 뒤 다시 읽는다.
     const saved = { ...next, ...trustedQuotes(next, formulas.quotes), fetchedAt: new Date().toISOString() }
     if (quotesDue && !hasAllQuotes(saved)) settleReads = SETTLE_READS
+    last = saved
     cache.write(sheetId, saved, since)
     return { saved, wrote: tabs.length > 0 }
   }
@@ -234,6 +251,33 @@ export function createSheetsRepository(
     if (hasAllQuotes(data)) settleReads = 0
     cache.write(sheetId, data, since)
     return data
+  }
+
+  async function record(): Promise<Portfolio | null> {
+    // 로그아웃이나 시트 바꾸기 뒤에는 쓰지 않는다.
+    if (cache.epoch() !== since || !last || !monthlyRecord(last, new Date(now()))) return null
+    if ((await role()) !== 'editor') return null
+    return (await locked([], recordLocked)).recorded
+  }
+
+  /** 잠근 채로 다시 읽어 snapshots 탭만 쓴다. */
+  async function recordLocked(lockId: number): Promise<{ recorded: Portfolio | null; wrote: boolean }> {
+    const skip = { recorded: null, wrote: false }
+    const [{ rows, formulas, data }, grid] = await Promise.all([read(TABS), api.sheets()])
+    const entry = monthlyRecord(data, new Date(now()))
+    const sheet = grid.find((s) => s.title === 'snapshots')
+    if (!entry || !sheet || cache.epoch() !== since) return skip
+    if (findSheetIssues(rows).some((i) => RECORD_TABS.includes(i.tab))) return skip
+    if (typedFormulas('snapshots', rows.snapshots, formulas.snapshots).length > 0) return skip
+
+    const had = data.snapshots.some((s) => s.month === entry.month)
+    const snapshots = had ? data.snapshots.map((s) => (s.month === entry.month ? entry : s)) : [...data.snapshots, entry]
+    const next = { ...data, snapshots }
+    const values = padded(toRows(next).snapshots, rows.snapshots.length)
+    await api.batch([...growRequests(sheet, values), updateCellsRequest(sheet.sheetId, 'snapshots', values), releaseRequest(lockId)])
+    last = next
+    cache.write(sheetId, next, since)
+    return { recorded: next, wrote: true }
   }
 
   /** 읽고 쓰는 사이에 다른 저장이 끼거나 앞선 불러오기가 캐시를 되돌리지 않게 하나씩 실행한다. */
@@ -287,6 +331,7 @@ export function createSheetsRepository(
     apply: (m) => inOrder(() => save(m)),
     quotesPending: () => settleReads > 0,
     settle: () => inOrder(settle),
+    record: () => inOrder(record).catch(() => null),
     lookupQuote: (market, ticker) => inOrder(() => lookup(market, ticker)).catch(() => ({ price: null, name: null })),
   }
 }

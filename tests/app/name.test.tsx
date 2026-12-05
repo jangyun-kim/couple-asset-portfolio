@@ -42,6 +42,9 @@ async function start(context = setup(), role: 'editor' | 'viewer' = 'editor') {
   return { ...context, rendered }
 }
 
+/** 월별 순자산 기록(앱이 스스로 쓴다)을 뺀, 써진 탭 */
+const edits = (google: ReturnType<typeof fakeGoogle>) => google.written().filter((tab) => tab !== 'snapshots')
+
 const prompt = () => screen.queryByRole('dialog', { name: TITLE })
 const choice = (name: string | RegExp) => within(dialog()).getByRole('radio', { name })
 const choices = () => within(dialog()).getAllByRole('radio').map((r) => r.textContent)
@@ -105,7 +108,7 @@ describe('asking for a name', () => {
     await save()
     expect(screen.getByRole('status')).toHaveTextContent('명의 이름을 입력해 주세요.')
     expect(prompt()).toBeInTheDocument()
-    expect(context.google.written()).toEqual([])
+    expect(edits(context.google)).toEqual([])
   })
 
   it('stays open on a tap outside', async () => {
@@ -124,7 +127,7 @@ describe('asking for a name', () => {
     expect(await screen.findByText('이미 다른 사람이 고른 명의예요.')).toBeInTheDocument()
     await waitFor(() => expect(choices()).toHaveLength(2))
     expect(nameField()).toHaveValue('하나')
-    expect(context.google.written()).toEqual([])
+    expect(edits(context.google)).toEqual([])
   })
 
   it('does not come back after later, but can be opened from the settings', async () => {
@@ -143,7 +146,7 @@ describe('asking for a name', () => {
     expect(screen.queryByRole('button', { name: '내가 아니에요' })).toBeNull()
     await click('내 이름 정하기')
     expect(prompt()).toBeInTheDocument()
-    expect(context.google.written()).toEqual([])
+    expect(edits(context.google)).toEqual([])
   })
 
   it('waits for the login of a cached sheet', async () => {

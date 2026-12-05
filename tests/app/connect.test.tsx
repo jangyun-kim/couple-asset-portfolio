@@ -268,6 +268,9 @@ describe('starting without an own sheet', () => {
   })
 })
 
+/** 월별 순자산 기록(앱이 스스로 쓴다)을 뺀, 써진 탭 */
+const edits = (google: ReturnType<typeof fakeGoogle>) => google.written().filter((tab) => tab !== 'snapshots')
+
 describe('opening a shared sheet from the settings', () => {
   async function openMenu(token: string | null = TOKEN) {
     const context = setup({ token })
@@ -284,6 +287,9 @@ describe('opening a shared sheet from the settings', () => {
     const { google, picker } = context
     expect(picker.prepare).toHaveBeenCalled()
     sharing(context)
+    // 이전 시트를 연 뒤의 월별 기록이 끝나기를 기다린다.
+    await waitFor(() => expect(google.written()).toEqual(['snapshots']))
+    const before = google.writes().length
     // 새 시트를 읽지 못해도 이전 시트의 보관본을 보여주지 않고, 초대받은 시트로 다룬다.
     google.state.fail.read = 404
     await userEvent.click(openSharedButton())
@@ -293,7 +299,7 @@ describe('opening a shared sheet from the settings', () => {
     expect(connection.read()).toMatchObject({ sheetId: OTHER })
     expect(location.hash).toBe(`#s=${OTHER}`)
     expect(cache.read(SHEET_ID)).toBeNull()
-    expect(google.writes()).toEqual([])
+    expect(google.writes().slice(before)).toEqual([])
   })
 
   it('shows the data of the new sheet', async () => {
@@ -794,7 +800,7 @@ describe('editing what the other person deleted', () => {
     await waitFor(() => expect(staleRow()).toBeNull())
     expect(screen.getByLabelText('금액(만원)')).toHaveValue('3,000')
     expect(google.rows('assets').map((r) => r[0])).not.toContain('asset-deposit')
-    expect(google.written()).toEqual([])
+    expect(edits(google)).toEqual([])
   })
 
   it('offers no undo when deleting it, and removes the stale row', async () => {
@@ -803,6 +809,6 @@ describe('editing what the other person deleted', () => {
     expect(await screen.findByText('다른 곳에서 삭제한 항목이에요. 창을 닫고 확인해 주세요.')).toBeInTheDocument()
     await waitFor(() => expect(staleRow()).toBeNull())
     expect(screen.queryByRole('button', { name: '실행 취소' })).toBeNull()
-    expect(google.written()).toEqual([])
+    expect(edits(google)).toEqual([])
   })
 })
