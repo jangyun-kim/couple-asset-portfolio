@@ -42,8 +42,8 @@ export type AssetFormProps = {
   /** 창을 열 때의 값. 새 항목의 id도 여기서 정해져 다시 저장해도 늘어나지 않는다. */
   initial: AssetDraft
   editing: boolean
-  /** 저장된 항목과 다른 값으로 채워 열었다. */
-  changed?: boolean
+  /** 저장된 값(initial)과 다른 값으로 채워 열 때 */
+  start?: AssetDraft
   onClose(): void
 }
 
@@ -57,10 +57,10 @@ function withTicker(d: AssetDraft, raw: string): AssetDraft {
   return { ...d, ...next, name: filled && ticker !== d.ticker.trim().toUpperCase() ? '' : d.name }
 }
 
-export function AssetForm({ initial, editing, changed = false, onClose }: AssetFormProps) {
+export function AssetForm({ initial, start, editing, onClose }: AssetFormProps) {
   const { data, mutate, remove, status, nav, go, lookupQuote } = useStore()
   const toast = useToast()
-  const [state, setState] = useState(() => priced(initial))
+  const [state, setState] = useState(() => priced(start ?? initial))
   const { draft } = state
   /** 주식의 통화가 바뀌면 가격 칸도 함께 바뀐다. */
   const change = (next: (d: AssetDraft) => AssetDraft) => setState((s) => repriced(s, next(s.draft)))
@@ -76,8 +76,7 @@ export function AssetForm({ initial, editing, changed = false, onClose }: AssetF
   /** 전세·월세의 주택 유형은 housing에, 분양·매매는 구분에 둔다. */
   const homeType = lease ? draft.housing : draft.kind
   const shelf = useRef<Shelf>({})
-  const dirty =
-    changed || draft.trade !== initial.trade || (Object.keys(initial) as (keyof AssetDraft)[]).some((key) => draft[key] !== initial[key])
+  const dirty = draft.trade !== initial.trade || (Object.keys(initial) as (keyof AssetDraft)[]).some((key) => draft[key] !== initial[key])
 
   const trades = useTrades()
 

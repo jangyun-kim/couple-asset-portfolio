@@ -17,6 +17,7 @@ import {
   emptyGoal,
   emptySchedule,
   goalDraftOf,
+  moveIn,
   scheduleDraftOf,
   type AssetDraft,
   type FormKind,
@@ -43,7 +44,7 @@ function presetFor(nav: Route): Preset {
 }
 
 type OpenForm =
-  | { kind: 'asset'; initial: AssetDraft; editing: boolean }
+  | { kind: 'asset'; initial: AssetDraft; start?: AssetDraft; editing: boolean }
   | { kind: 'schedule'; initial: ScheduleDraft; editing: boolean }
   | { kind: 'goal'; initial: GoalDraft; editing: boolean }
   | { kind: 'owners' }
@@ -53,7 +54,7 @@ type OpenForm =
 
 /** 입력 창을 열고 닫는다. StoreProvider 안에서 화면을 감싼다. */
 export function FormHost({ children }: { children: ReactNode }) {
-  const { data, role, nav, scope, account, email, myOwner, stale } = useStore()
+  const { data, today, role, nav, scope, account, email, myOwner, stale } = useStore()
   const [form, setForm] = useState<OpenForm | null>(null)
   const close = useCallback(() => setForm(null), [])
 
@@ -97,6 +98,13 @@ export function FormHost({ children }: { children: ReactNode }) {
         if (item) setForm({ kind: 'asset', initial: draftOf(item), editing: true })
         return
       }
+      case 'movein': {
+        const asset = data.assets.find((a) => a.id === request.id)
+        if (!asset) return
+        const initial = draftOf(asset)
+        setForm({ kind: 'asset', initial, start: moveIn(initial, today), editing: true })
+        return
+      }
       case 'add': {
         // 일정 탭의 + 는 일정 추가다.
         if (!request.category && (nav.name === 'plan' || nav.name === 'event')) {
@@ -112,7 +120,7 @@ export function FormHost({ children }: { children: ReactNode }) {
     <FormContext.Provider value={open}>
       {children}
       {form?.kind === 'asset' && (
-        <AssetForm key={form.initial.id} initial={form.initial} editing={form.editing} onClose={close} />
+        <AssetForm key={form.initial.id} initial={form.initial} start={form.start} editing={form.editing} onClose={close} />
       )}
       {form?.kind === 'schedule' && (
         <ScheduleForm key={form.initial.id} initial={form.initial} editing={form.editing} onClose={close} />

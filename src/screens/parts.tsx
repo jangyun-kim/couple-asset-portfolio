@@ -114,12 +114,14 @@ export function useDescribe() {
   const { data } = useStore()
   return (item: Asset | Loan) => {
     const lease = 'category' in item && item.category === 'jeonse'
+    const presale = 'category' in item && item.home?.presale !== undefined
     return [
       data.owners.find((o) => o.id === item.ownerId)?.name,
       item.kind,
+      presale ? '분양' : '',
       'quantity' in item ? `${decimal(item.quantity)}주` : '',
       !('rate' in item) || item.rate === undefined ? '' : `연 ${item.rate}%`,
-      item.maturity ? `${dotDate(item.maturity)} ${lease ? '계약 만료' : '만기'}` : '',
+      item.maturity ? `${dotDate(item.maturity)} ${lease ? '계약 만료' : presale ? '입주 예정' : '만기'}` : '',
       item.memo,
     ]
       .filter(Boolean)

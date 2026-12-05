@@ -184,9 +184,13 @@ h2.hd { line-height: 1.35; }
 .found { border-bottom: 1px solid var(--sep); }
 .found.none { margin: 0; padding: 10px 16px; }
 .card > .between { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 4px 10px; }
-.card.trade > h2 { margin: 0 0 8px; font-size: 16px; overflow-wrap: anywhere; }
-.card.trade > p { margin: 0 0 8px; }
-.card.trade > .between { margin-top: 6px; }
+.card.home > h2 { margin: 0 0 4px; font-size: 16px; overflow-wrap: anywhere; }
+.card.home .between { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 4px 10px; margin-top: 6px; }
+.card.home .between > b { margin-left: auto; text-align: right; }
+.card.home .trade { margin-top: 14px; padding-top: 12px; border-top: 1px solid color-mix(in srgb, currentColor 12%, transparent); }
+.card.home .trade > h3 { margin: 0; font-size: 14px; overflow-wrap: anywhere; }
+.card.home .trade > p { margin: 8px 0; }
+.card.home .del { margin: 10px 0 0; }
 .pr.compose { background: var(--up); }
 .pr.compose i { background: #34c759; }
 .r.namerow { padding: 0; }

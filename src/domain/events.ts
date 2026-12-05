@@ -1,6 +1,6 @@
 import type { Asset, Portfolio, Scope } from './types'
 
-export type EventKind = 'deposit' | 'installment' | 'lease' | 'loan' | 'custom'
+export type EventKind = 'deposit' | 'installment' | 'lease' | 'movein' | 'loan' | 'custom'
 
 export interface PlanEvent {
   /** 자동 일정은 `date:refIds[0]`, 직접 추가 일정은 Schedule.id */
@@ -30,6 +30,7 @@ const DEFAULT_TODO: Record<Exclude<EventKind, 'custom'>, string[]> = {
   installment: ['적립금 사용처 정하기'],
   lease: ['계약 갱신 의사 확인하기', LOAN_RENEWAL, '이사 여부 정하기'],
   loan: ['상환할지 연장할지 정하기', '연장 시 금리 확인하기'],
+  movein: ['잔금 마련 확인하기', '잔금대출 신청 확인하기', '이사 일정 정하기'],
 }
 
 const DAY_MS = 86_400_000
@@ -53,8 +54,9 @@ export function monthNumberOfDate(date: string): number | null {
   return dayNumber(date) === null ? null : monthNumber(date.slice(0, 7))
 }
 
-function assetKind(a: Asset): 'deposit' | 'installment' | 'lease' {
+function assetKind(a: Asset): 'deposit' | 'installment' | 'lease' | 'movein' {
   if (a.category === 'jeonse') return 'lease'
+  if (a.category === 'realestate' && a.home?.presale) return 'movein'
   return a.category === 'savings' && a.kind === '적금' ? 'installment' : 'deposit'
 }
 
@@ -71,7 +73,7 @@ function fromMaturities(p: Portfolio): Draft[] {
   for (const a of p.assets) {
     if (!a.maturity) continue
     const kind = assetKind(a)
-    const title = kind === 'lease' ? `${a.name} 계약 만료` : `${a.name} 만기`
+    const title = kind === 'lease' ? `${a.name} 계약 만료` : kind === 'movein' ? `${a.name} 입주 예정` : `${a.name} 만기`
     const draft = automatic(a.maturity, kind, title, a.ownerId, a.id)
     if (kind === 'lease') leases.set(a.id, draft)
     drafts.push(draft)
@@ -111,6 +113,13 @@ function fromSchedules(p: Portfolio): Draft[] {
     refIds: s.refIds.filter((id) => known.has(id)),
     todo: [...s.todo],
   }))
+}
+
+/** today부터 date까지의 날 수. 지났으면 음수, 날짜가 아니면 null. */
+export function daysUntil(date: string, today: string): number | null {
+  const from = dayNumber(today)
+  const to = dayNumber(date)
+  return from === null || to === null ? null : to - from
 }
 
 /** 날짜 오름차순이라 지난 일정이 앞에 온다. 날짜가 올바르지 않은 항목은 뺀다. */
