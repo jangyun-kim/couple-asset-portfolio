@@ -160,3 +160,32 @@ describe('applyMutation owner rules', () => {
     expect(applyMutation(DEMO, { type: 'delete', target: 'owner', id: 'gone' }).owners).toEqual(DEMO.owners)
   })
 })
+
+describe('saving an existing item', () => {
+  const gone = '다른 곳에서 삭제한 항목이에요. 창을 닫고 확인해 주세요.'
+  const owned = { ...withChecks }
+  const cases: [string, Mutation, (p: Portfolio) => Portfolio][] = [
+    ['asset', { type: 'saveAsset', asset: DEMO.assets[0]!, existing: true }, (p) => ({ ...p, assets: p.assets.slice(1) })],
+    ['loan', { type: 'saveLoan', loan: DEMO.loans[0]!, existing: true }, (p) => ({ ...p, loans: p.loans.slice(1) })],
+    ['goal', { type: 'saveGoal', goal: DEMO.goals[0]!, existing: true }, (p) => ({ ...p, goals: p.goals.slice(1) })],
+    ['owner', { type: 'saveOwner', owner: spare, existing: true }, (p) => p],
+    ['schedule', { type: 'saveSchedule', schedule, existing: true }, (p) => ({ ...p, schedules: [] })],
+  ]
+
+  it.each(cases)('refuses a deleted %s', (_name, m, removed) => {
+    const p = removed(owned)
+    expect(() => applyMutation(p, m)).toThrow(RuleError)
+    expect(() => applyMutation(p, m)).toThrow(gone)
+  })
+
+  it.each(cases)('saves a %s that is still there, also when repeated', (name, m) => {
+    const p = name === 'owner' ? { ...withSpare, schedules: [schedule] } : owned
+    const once = applyMutation(p, m)
+    expect(applyMutation(once, m)).toEqual(once)
+  })
+
+  it.each(cases)('brings a deleted %s back without the mark', (_name, m, removed) => {
+    const { existing: _, ...plain } = m as Mutation & { existing?: true }
+    expect(() => applyMutation(removed(owned), plain as Mutation)).not.toThrow()
+  })
+})

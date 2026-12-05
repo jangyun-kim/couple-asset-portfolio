@@ -497,24 +497,60 @@ describe('family invite', () => {
     return context
   }
 
+  it('says that the invited account can see and edit', async () => {
+    await openInvite()
+    expect(dialog()).toHaveTextContent('입력한 Google 계정은 이 시트의 자산을 보고 고칠 수 있어요.')
+    expect(dialog()).not.toHaveTextContent('보기만')
+  })
+
+  it.each(['someone else owns the sheet', 'the owner cannot be checked'])('is not offered to an editor when %s', async (why) => {
+    const { view, google } = setup()
+    if (why === 'someone else owns the sheet') google.state.ownedByMe = false
+    else google.state.fail.owned = 500
+    connected()
+    view()
+    await tabs()
+    await tick()
+    expect(screen.queryByText(/지금은 수정할 수 없어요/)).toBeNull()
+    expect(plus()).toBeInTheDocument()
+    await click('설정')
+    expect(screen.queryByRole('button', { name: '가족 초대' })).toBeNull()
+    expect(screen.getByRole('button', { name: '로그아웃' })).toBeInTheDocument()
+  })
+
+  it('lets an invited editor add after opening the link', async () => {
+    const { view, google } = setup({ token: null })
+    google.state.ownedByMe = false
+    history.replaceState(null, '', `/#s=${SHEET_ID}`)
+    view()
+    await click('Google로 계속')
+    await screen.findByRole('heading', { name: '홈 화면에 추가' })
+    await click('계속')
+    await tabs()
+    expect(plus()).toBeInTheDocument()
+    await click('설정')
+    expect(screen.queryByRole('button', { name: '가족 초대' })).toBeNull()
+  })
+
   it('refuses a wrong address', async () => {
     const { google } = await openInvite()
     await type('Google 계정 이메일', 'family')
-    await click('보기 권한 주기')
+    await click('초대하기')
     expect(screen.getByText(/올바른 Google 계정 이메일/)).toBeInTheDocument()
     expect(google.invited()).toEqual([])
   })
 
-  it('grants read access and offers to copy and share the link', async () => {
+  it('grants edit access and offers to copy and share the link', async () => {
     const share = vi.fn(async () => {})
     const writeText = vi.fn(async () => {})
     const { google } = await openInvite()
     Object.defineProperty(navigator, 'share', { value: share, configurable: true })
     await type('Google 계정 이메일', 'family@example.com')
-    await click('보기 권한 주기')
+    await click('초대하기')
     const link = `${location.origin}/#s=${SHEET_ID}`
     expect(await screen.findByText(link)).toBeInTheDocument()
-    expect(google.invited()).toEqual([{ type: 'user', role: 'reader', emailAddress: 'family@example.com' }])
+    expect(dialog()).toHaveTextContent('초대했어요. 아래 링크를 보내 주세요.')
+    expect(google.invited()).toEqual([{ type: 'user', role: 'writer', emailAddress: 'family@example.com' }])
     expect(dialog()).toHaveTextContent('처음 한 번 파일 선택에서 이 시트를 고르')
     Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
     fireEvent.click(screen.getByRole('button', { name: '링크 복사' }))
@@ -529,8 +565,28 @@ describe('family invite', () => {
     const { request, tokens, google } = await openInvite()
     tokens.signOut()
     await type('Google 계정 이메일', 'family@example.com')
-    fireEvent.click(screen.getByRole('button', { name: '보기 권한 주기' }))
+    fireEvent.click(screen.getByRole('button', { name: '초대하기' }))
     expect(request).toHaveBeenCalledTimes(1)
     await waitFor(() => expect(google.invited()).toHaveLength(1))
+  })
+})
+
+describe('editing what the other person deleted', () => {
+  it('keeps the form open with the reason and does not bring the item back', async () => {
+    const { view, google } = setup()
+    connected()
+    view()
+    await tabs()
+    await tick()
+    await click(/^.?예\/적금\s*\d+개 항목/)
+    await click(/^예?정기예금/)
+    const rows = google.sheet.assets
+    rows.splice(rows.findIndex((r) => r[0] === 'asset-deposit'), 1)
+    await type('금액(만원)', '3,000')
+    await userEvent.click(within(dialog()).getByRole('button', { name: '저장' }))
+    expect(await screen.findByText('다른 곳에서 삭제한 항목이에요. 창을 닫고 확인해 주세요.')).toBeInTheDocument()
+    expect(screen.getByLabelText('금액(만원)')).toHaveValue('3,000')
+    expect(google.rows('assets').map((r) => r[0])).not.toContain('asset-deposit')
+    expect(google.written()).toEqual([])
   })
 })

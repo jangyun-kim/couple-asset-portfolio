@@ -120,7 +120,7 @@ export async function findPortfolioSheets(tokens: TokenProvider, fetchFn: typeof
   return checked.filter((file) => file !== null).sort((a, b) => b.modifiedAt.localeCompare(a.modifiedAt))
 }
 
-/** 이메일의 Google 계정에 보기 권한을 주고 초대 링크를 돌려준다. 알림 메일은 보내지 않는다. */
+/** 이메일의 Google 계정에 편집 권한을 주고 초대 링크를 돌려준다. 알림 메일은 보내지 않는다. */
 export async function invite(
   sheetId: string,
   email: string,
@@ -132,7 +132,7 @@ export async function invite(
   await googleSender(tokens, fetchFn)(
     `${DRIVE}/${encodeURIComponent(sheetId)}/permissions?sendNotificationEmail=false`,
     'invite',
-    { type: 'user', role: 'reader', emailAddress: email.trim() },
+    { type: 'user', role: 'writer', emailAddress: email.trim() },
   )
   return inviteLink(appUrl, sheetId)
 }

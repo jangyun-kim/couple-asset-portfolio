@@ -15,7 +15,7 @@ export interface Account {
   rememberRole(role: Role): void
   /** 이 시트를 고르는 파일 선택기 */
   picker: { prepare(): void; pick(token: string): Promise<boolean> }
-  /** 보기 권한을 주고 초대 링크를 돌려준다. */
+  /** 편집 권한을 주고 초대 링크를 돌려준다. */
   invite(email: string): Promise<string>
   /** 이 시트의 연결 링크 */
   link(): string

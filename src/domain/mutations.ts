@@ -1,13 +1,22 @@
 import { goalScope } from './goals'
 import type { Asset, Goal, Loan, Owner, Portfolio, Schedule } from './types'
 
+/**
+ * 있던 항목을 고치는 저장. 그 id가 없으면(다른 사람이 지웠으면) 되살리지 않고 RuleError.
+ * 새 항목과 삭제 실행 취소에는 붙이지 않는다.
+ */
+type Edit = { existing?: true }
+
+/** 입력 창의 저장에 펼쳐 넣는 표시. 수정 창이면 있던 항목을 고치는 저장이다. */
+export const editMark = (editing: boolean): Edit => (editing ? { existing: true } : {})
+
 export type Mutation =
-  | { type: 'saveAsset'; asset: Asset }
-  | { type: 'saveLoan'; loan: Loan }
+  | ({ type: 'saveAsset'; asset: Asset } & Edit)
+  | ({ type: 'saveLoan'; loan: Loan } & Edit)
   /** at은 새로 넣을 자리. 삭제한 목표를 제자리에 되살릴 때 쓴다. */
-  | { type: 'saveGoal'; goal: Goal; at?: number }
-  | { type: 'saveOwner'; owner: Owner }
-  | { type: 'saveSchedule'; schedule: Schedule }
+  | ({ type: 'saveGoal'; goal: Goal; at?: number } & Edit)
+  | ({ type: 'saveOwner'; owner: Owner } & Edit)
+  | ({ type: 'saveSchedule'; schedule: Schedule } & Edit)
   | { type: 'delete'; target: 'asset' | 'loan' | 'goal' | 'owner' | 'schedule'; id: string }
   | { type: 'check'; key: string; value: boolean }
   | { type: 'settings'; monthlyExpense: number }
@@ -104,8 +113,28 @@ function remove(p: Portfolio, target: Extract<Mutation, { type: 'delete' }>['tar
   }
 }
 
+/** 고치려는 항목이 아직 있는가 */
+function stillThere(p: Portfolio, m: Mutation): boolean {
+  const has = (items: { id: string }[], id: string) => items.some((x) => x.id === id)
+  switch (m.type) {
+    case 'saveAsset':
+      return !m.existing || has(p.assets, m.asset.id)
+    case 'saveLoan':
+      return !m.existing || has(p.loans, m.loan.id)
+    case 'saveGoal':
+      return !m.existing || has(p.goals, m.goal.id)
+    case 'saveOwner':
+      return !m.existing || has(p.owners, m.owner.id)
+    case 'saveSchedule':
+      return !m.existing || has(p.schedules, m.schedule.id)
+    default:
+      return true
+  }
+}
+
 /** 입력을 바꾸지 않고 새 Portfolio를 돌려준다. 규칙에 어긋나면 RuleError. */
 export function applyMutation(p: Portfolio, m: Mutation): Portfolio {
+  if (!stillThere(p, m)) throw new RuleError('다른 곳에서 삭제한 항목이에요. 창을 닫고 확인해 주세요.')
   switch (m.type) {
     case 'saveAsset':
       return syncGoals(saveAsset(p, m.asset))

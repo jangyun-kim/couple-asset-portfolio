@@ -274,6 +274,7 @@ export function createSheetsRepository(
 
   return {
     role,
+    isOwner: () => api.ownedByMe(),
     load: () =>
       inOrder(async () => {
         const { data } = await read()

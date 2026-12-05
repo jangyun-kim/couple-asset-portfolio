@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react'
+import { editMark } from '../domain/mutations'
 import { CATEGORY_LABEL, GOAL_TYPE_LABEL, type Category, type GoalType } from '../domain/types'
 import { displayName } from '../domain/valuation'
 import { errorMessage, useStore } from '../state/store'
@@ -58,7 +59,7 @@ export function GoalForm({ initial, editing, onClose }: GoalFormProps) {
     const result = validateGoal(draft)
     if (!result.ok) return setErrors(result.errors)
     try {
-      await mutate({ type: 'saveGoal', goal: result.goal })
+      await mutate({ type: 'saveGoal', goal: result.goal, ...editMark(editing) })
     } catch (error) {
       toast(errorMessage(error, '저장하지 못했습니다'))
       return

@@ -9,7 +9,7 @@ import { Field } from '../ui/Field'
 import { LoadingButton } from '../ui/LoadingButton'
 import { Sheet } from '../ui/Sheet'
 
-/** 가족의 Google 계정에 보기 권한을 주고 초대 링크를 보낸다. */
+/** 가족의 Google 계정에 편집 권한을 주고 초대 링크를 보낸다. */
 export function InviteSheet({ account, onClose }: { account: Account; onClose(): void }) {
   const [email, setEmail] = useState('')
   const [error, setError] = useState<string>()
@@ -32,7 +32,7 @@ export function InviteSheet({ account, onClose }: { account: Account; onClose():
 
   return (
     <Sheet title="가족 초대" onCancel={onClose}>
-      <p className="mu hint">입력한 Google 계정은 이 시트를 보기만 할 수 있어요.</p>
+      <p className="mu hint">입력한 Google 계정은 이 시트의 자산을 보고 고칠 수 있어요.</p>
       <div className="list">
         <Field
           label="Google 계정 이메일"
@@ -46,12 +46,12 @@ export function InviteSheet({ account, onClose }: { account: Account; onClose():
           }}
         />
       </div>
-      <LoadingButton className="del blue" loadingLabel="권한 주는 중" onPress={send}>
-        보기 권한 주기
+      <LoadingButton className="del blue" loadingLabel="초대하는 중" onPress={send}>
+        초대하기
       </LoadingButton>
       {link && (
         <>
-          <p>보기 권한을 줬어요. 아래 링크를 보내 주세요.</p>
+          <p>초대했어요. 아래 링크를 보내 주세요.</p>
           <ShareLink link={link} />
           <p className="mu hint">
             받은 사람은 아이폰 Safari에서 링크를 열고 초대한 Google 계정으로 로그인한 뒤, 처음 한 번 파일 선택에서 이 시트를 고르고

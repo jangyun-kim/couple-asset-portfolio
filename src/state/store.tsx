@@ -39,6 +39,8 @@ export interface Store {
   data: Portfolio
   /** 오프라인이거나 불러오지 못해 보관본만 보여주는 동안에는 viewer */
   role: Role
+  /** 이 시트의 소유자라고 확인됐다. 가족 초대는 소유자만 한다. */
+  isOwner: boolean
   /** 실제 시트에 연결했을 때만 있다. */
   account: Account | undefined
   /** 체험 중일 때만 있다. 첫 화면으로 돌아간다. */
@@ -172,6 +174,7 @@ export function StoreProvider({ repository, account, exit, today, children }: St
   const [data, setData] = useState<Portfolio | null>(account?.cached ?? null)
   const latest = useRef<Portfolio | null>(data)
   const [role, setRole] = useState<Role>(account?.cached ? account.role : 'viewer')
+  const [isOwner, setOwner] = useState(false)
   const [fresh, setFresh] = useState(false)
   const [problem, setProblem] = useState<Problem | null>(null)
   /** 저장 중에 로그인이 만료돼 다시 로그인하기를 기다린다. */
@@ -293,8 +296,13 @@ export function StoreProvider({ repository, account, exit, today, children }: St
       enqueue('loading', async () => {
         await signedIn
         try {
-          const [nextRole, next] = await Promise.all([repository.role(), repository.load()])
+          const [nextRole, owned, next] = await Promise.all([
+            repository.role(),
+            repository.isOwner?.() ?? false,
+            repository.load(),
+          ])
           setRole(nextRole)
+          setOwner(owned)
           account?.rememberRole(nextRole)
           commit(next)
           setFresh(true)
@@ -453,6 +461,7 @@ export function StoreProvider({ repository, account, exit, today, children }: St
     ...link,
     data,
     role: effectiveRole,
+    isOwner,
     exit,
     today: today ?? localToday(),
     scope,

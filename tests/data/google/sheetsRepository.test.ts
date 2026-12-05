@@ -811,3 +811,32 @@ describe('a sheet with a chart moved to its own tab', () => {
     await expect(api.sheets()).rejects.toBeInstanceOf(RequestError)
   })
 })
+
+describe('owner of the sheet', () => {
+  it('asks Drive whether the file is owned by the account', async () => {
+    const { google, repo } = setup()
+    await expect(repo.isOwner!()).resolves.toBe(true)
+    expect(google.calls).toHaveLength(1)
+    expect(google.calls[0]!.url.pathname).toBe(`/drive/v3/files/${SHEET_ID}`)
+    expect(google.calls[0]!.url.searchParams.get('fields')).toBe('ownedByMe')
+    google.state.ownedByMe = false
+    await expect(repo.isOwner!()).resolves.toBe(false)
+  })
+
+  it.each([401, 403, 404, 500, 'offline', 'garbage', undefined] as const)('is not assumed when the answer is %s', async (reply) => {
+    const { google, repo } = setup()
+    if (reply === undefined) google.state.ownedByMe = undefined
+    else google.state.fail.owned = reply
+    await expect(repo.isOwner!()).resolves.toBe(false)
+  })
+})
+
+describe('saving an item the other person deleted', () => {
+  it('writes nothing and releases the lock', async () => {
+    const { google, repo } = setup()
+    const error = await caught(repo.apply({ type: 'saveAsset', asset: NEW, existing: true }))
+    expect(error).toBeInstanceOf(RuleError)
+    expect(error.message).toBe('다른 곳에서 삭제한 항목이에요. 창을 닫고 확인해 주세요.')
+    untouched(google)
+  })
+})

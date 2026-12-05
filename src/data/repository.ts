@@ -3,6 +3,8 @@ import type { Market, Portfolio } from '../domain/types'
 
 export interface Repository {
   role(): Promise<'editor' | 'viewer'>
+  /** 로그인한 계정이 시트의 소유자라고 확인되면 true. 확인하지 못하면 false이며 reject하지 않는다. 없으면 false로 본다. */
+  isOwner?(): Promise<boolean>
   load(): Promise<Portfolio>
   /** 변경을 저장하고 저장 후의 전체 데이터를 돌려준다. */
   apply(m: Mutation): Promise<Portfolio>

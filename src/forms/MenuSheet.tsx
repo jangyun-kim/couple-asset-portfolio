@@ -6,7 +6,7 @@ import { InviteSheet } from './InviteSheet'
 
 /** 홈의 설정 창 */
 export function MenuSheet({ onClose }: { onClose(): void }) {
-  const { account, exit, role } = useStore()
+  const { account, exit, role, isOwner } = useStore()
   const [view, setView] = useState<'menu' | 'invite' | 'logout'>('menu')
 
   if (view === 'invite' && account) return <InviteSheet account={account} onClose={onClose} />
@@ -28,7 +28,7 @@ export function MenuSheet({ onClose }: { onClose(): void }) {
 
   return (
     <Sheet title="설정" onCancel={onClose}>
-      {account && role === 'editor' && (
+      {account && role === 'editor' && isOwner && (
         <button type="button" className="del blue" onClick={() => setView('invite')}>
           가족 초대
         </button>

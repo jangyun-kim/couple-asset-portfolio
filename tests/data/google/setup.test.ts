@@ -127,11 +127,11 @@ describe('findPortfolioSheets', () => {
 describe('invite', () => {
   const APP = 'https://example.com/app/?from=x#s=old'
 
-  it('grants only read access and returns the app link of the sheet', async () => {
+  it('grants edit access and returns the app link of the sheet', async () => {
     const google = fakeGoogle(DEMO)
     const link = await invite(SHEET_ID, '  family@example.com ', fakeTokens(), google.fetchFn, APP)
     expect(link).toBe(`https://example.com/app/#s=${SHEET_ID}`)
-    expect(google.invited()).toEqual([{ type: 'user', role: 'reader', emailAddress: 'family@example.com' }])
+    expect(google.invited()).toEqual([{ type: 'user', role: 'writer', emailAddress: 'family@example.com' }])
     expect(google.calls[0]!.url.pathname).toBe(`/drive/v3/files/${SHEET_ID}/permissions`)
     expect(google.calls[0]!.url.searchParams.get('sendNotificationEmail')).toBe('false')
   })

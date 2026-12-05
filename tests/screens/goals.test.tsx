@@ -65,6 +65,7 @@ describe('goal list', () => {
       { type: 'manual', name: '여행', target: 5_000_000, current: 1_000_000 },
     ])
     expect(saved(apply)[0]!.id).not.toBe(saved(apply)[1]!.id)
+    for (const [m] of apply.mock.calls) expect(m).not.toHaveProperty('existing')
   })
 
   it('shows the fields each method needs', async () => {
@@ -202,12 +203,14 @@ describe('goal list', () => {
   })
 
   it('restores a swiped goal to its place with undo', async () => {
-    await open()
+    const { repository, apply } = spied()
+    await open(repository)
     await swipeDelete(/비상자금 2,000만원/)
     expect(goalNames()).toEqual(['순자산 3억 만들기', '신용대출 다 갚기'])
     expect(screen.getByRole('status')).toHaveTextContent('비상자금 2,000만원 삭제됨')
     await click('실행 취소')
     expect(goalNames()).toEqual(['순자산 3억 만들기', '비상자금 2,000만원', '신용대출 다 갚기'])
+    expect(apply.mock.calls.at(-1)![0]).not.toHaveProperty('existing')
   })
 
   it('keeps a goal whose linked item is deleted without a rate', async () => {
@@ -363,6 +366,7 @@ describe('goal detail', () => {
     expect(heading('순자산 4억')).toBeInTheDocument()
     expect(main()).not.toHaveTextContent('매월')
     expect(saved(apply)).toMatchObject([{ id: 'goal-net', target: 300_000_000 }])
+    expect(apply.mock.calls[0]![0]).toHaveProperty('existing', true)
     expect(saved(apply)[0]).not.toHaveProperty('targetMonth')
   })
 

@@ -250,7 +250,7 @@ describe('schedule form', () => {
     expect(check(/생활비 통장/)).toHaveAttribute('aria-checked', 'true')
     await type('일정 이름', '자동차세')
     await click('저장')
-    expect(saves(apply)[0]).toMatchObject({ schedule: { id: 'sch-1', todo: ['서류, 도장', '납부하기'], refIds: ['gone', 'asset-checking'] } })
+    expect(saves(apply)[0]).toMatchObject({ existing: true, schedule: { id: 'sch-1', todo: ['서류, 도장', '납부하기'], refIds: ['gone', 'asset-checking'] } })
     expect(check('서류, 도장')).toHaveAttribute('aria-checked', 'true')
     await click('일정 수정')
     await type('확인할 것(쉼표로 구분, 선택)', '새 확인')
@@ -260,7 +260,8 @@ describe('schedule form', () => {
   })
 
   it('deletes from the edit sheet and restores the checks on undo', async () => {
-    await openPlan(demo({ schedules: [custom], checks: { 'sch-1:1': true } }))
+    const { repository, apply } = spied(demo({ schedules: [custom], checks: { 'sch-1:1': true } }))
+    await openPlan(repository)
     await click(/자동차세/)
     await click('일정 수정')
     await click('일정 삭제')
@@ -269,6 +270,8 @@ describe('schedule form', () => {
     await click('실행 취소')
     await click(/자동차세/)
     expect(check('납부하기')).toHaveAttribute('aria-checked', 'true')
+    expect(saves(apply).map((m) => m.type)).toEqual(['delete', 'saveSchedule', 'check'])
+    expect(saves(apply)[1]).not.toHaveProperty('existing')
   })
 
   it('swipes a custom schedule away with undo', async () => {

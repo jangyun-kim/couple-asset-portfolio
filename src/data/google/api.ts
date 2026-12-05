@@ -170,6 +170,16 @@ export function createGoogleApi(sheetId: string, tokens: TokenProvider, fetchFn:
     /** 숨긴 확인 탭을 더한다. 있던 탭은 바뀌지 않는다. */
     addScratch: () => batch([{ addSheet: { properties: { title: LOOKUP_TAB, hidden: true } } }]),
 
+    /** 내가 소유한 파일이라고 Drive가 답할 때만 true. 확인하지 못하면 false. */
+    async ownedByMe(): Promise<boolean> {
+      try {
+        const result = (await send(`${DRIVE}/${id}?fields=ownedByMe`, 'read')) as { ownedByMe?: unknown } | null
+        return result?.ownedByMe === true
+      } catch {
+        return false
+      }
+    },
+
     /** 편집할 수 있다고 확인될 때만 true. Drive가 파일을 보여주지 않으면(403·404) false. */
     async canEdit(): Promise<boolean> {
       try {

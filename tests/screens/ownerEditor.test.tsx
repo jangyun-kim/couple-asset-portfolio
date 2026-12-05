@@ -86,3 +86,21 @@ describe('owner editor', () => {
     expect(name(1)).toHaveValue('본인')
   })
 })
+
+describe('what an owner save says', () => {
+  it('marks a rename as existing, but not an addition or its undo', async () => {
+    const base = demo()
+    const apply = vi.fn(base.apply)
+    await open({ ...base, apply })
+    await click('명의 편집')
+    await click('+ 명의 추가')
+    expect(apply.mock.calls[0]![0]).not.toHaveProperty('existing')
+    await rename(4, '자녀')
+    expect(apply.mock.calls[1]![0]).toMatchObject({ type: 'saveOwner', existing: true, owner: { name: '자녀' } })
+    await swipeDelete(4)
+    await click('실행 취소')
+    expect(apply.mock.calls[3]![0]).toMatchObject({ type: 'saveOwner', owner: { name: '자녀' } })
+    expect(apply.mock.calls[3]![0]).not.toHaveProperty('existing')
+    expect(name(4)).toHaveValue('자녀')
+  })
+})

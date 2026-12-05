@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { editMark } from '../domain/mutations'
 import { displayName, valueOf } from '../domain/valuation'
 import { META, type Kind } from '../screens/meta'
 import { Tick } from '../screens/parts'
@@ -40,7 +41,7 @@ export function ScheduleForm({ initial, editing, onClose }: ScheduleFormProps) {
     const result = validateSchedule(draft, data.schedules.find((s) => s.id === draft.id))
     if (!result.ok) return setErrors(result.errors)
     try {
-      await mutate({ type: 'saveSchedule', schedule: result.schedule })
+      await mutate({ type: 'saveSchedule', schedule: result.schedule, ...editMark(editing) })
     } catch (error) {
       toast(errorMessage(error, '저장하지 못했습니다'))
       return

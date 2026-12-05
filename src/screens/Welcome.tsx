@@ -50,7 +50,7 @@ export function Welcome({ configured, tokens, invited, onSignedIn, onDemo, onDis
       <h1>우리 자산</h1>
       <p className="mu">
         주식, 예·적금, 전세자금, 현금, 대출을 한곳에 정리해 비중과 순자산의 흐름을 보는 자산관리 웹 앱이에요. 데이터는 내
-        Google 시트에 저장되고, 원하면 가족에게 보기 권한을 줄 수 있어요.
+        Google 시트에 저장되고, 원하면 가족을 초대해 함께 보고 고칠 수 있어요.
       </p>
       {invited && (
         <p>

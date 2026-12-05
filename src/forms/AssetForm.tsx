@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { cleanTickerInput, findTicker, type TickerEntry } from '../data/tickers'
+import { editMark, type Mutation } from '../domain/mutations'
 import { KINDS } from '../domain/types'
 import { displayName } from '../domain/valuation'
 import { META, type Kind } from '../screens/meta'
@@ -85,7 +86,8 @@ export function AssetForm({ initial, editing, onClose }: AssetFormProps) {
     if (!result.ok) return setErrors(result.errors)
     const item = result.asset
     try {
-      await mutate('balance' in item ? { type: 'saveLoan', loan: item } : { type: 'saveAsset', asset: item })
+      const change: Mutation = 'balance' in item ? { type: 'saveLoan', loan: item } : { type: 'saveAsset', asset: item }
+      await mutate({ ...change, ...editMark(editing) })
     } catch (error) {
       toast(errorMessage(error, '저장하지 못했습니다'))
       return

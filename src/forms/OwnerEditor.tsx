@@ -35,7 +35,7 @@ export function OwnerEditor({ onClose }: { onClose(): void }) {
     if (value.trim() === (sending.current.get(id) ?? owner.name).trim()) return discard(id)
     sending.current.set(id, value)
     try {
-      await mutate({ type: 'saveOwner', owner: { id, name: value } })
+      await mutate({ type: 'saveOwner', owner: { id, name: value }, existing: true })
       toast('이름을 바꿨습니다')
     } catch (error) {
       toast(errorMessage(error, '저장하지 못했습니다'))
