@@ -24,6 +24,8 @@ export interface AssetDraft {
   kind: string
   ownerId: string
   name: string
+  /** 부동산의 지역 */
+  region: string
   memo: string
   ticker: string
   quantity: string
@@ -94,6 +96,7 @@ export function emptyDraft(id: string, category: FormKind, ownerId: string, mark
     kind: category === 'stock' && market ? MARKET_KIND[market] : KINDS[category][0]!,
     ownerId,
     name: '',
+    region: '',
     memo: '',
     ticker: '',
     quantity: '',
@@ -120,6 +123,7 @@ export function draftOf(item: Asset | Loan): AssetDraft {
     name: item.name,
     memo: item.memo,
     maturity: item.maturity ?? '',
+    region: 'category' in item ? (item.region ?? '') : '',
   })
   if ('balance' in item) {
     return { ...base('loan'), amount: toMan(item.balance), rate: toInput(item.rate), assetId: item.assetId ?? '' }
@@ -176,6 +180,10 @@ export function validateAsset(draft: AssetDraft): Validation {
     return done({ ...base, balance, rate, ...(draft.assetId ? { assetId: draft.assetId } : {}) })
   }
 
+  // 입력 칸은 부동산에만 있지만, 다른 종류에 저장돼 있던 지역도 버리지 않는다.
+  const region = draft.region.trim()
+  const placed = region ? { region } : {}
+
   if (draft.category === 'stock') {
     const market = marketOf(draft.kind)
     if (!market) errors.kind = '구분을 골라 주세요'
@@ -186,6 +194,7 @@ export function validateAsset(draft: AssetDraft): Validation {
     const avgPrice = read('avgPrice', 1, true)
     return done({
       ...base,
+      ...placed,
       category: 'stock',
       market: market ?? 'KOSPI',
       ticker: ticker ?? '',
@@ -196,7 +205,7 @@ export function validateAsset(draft: AssetDraft): Validation {
   }
 
   const amount = read('amount', MAN, false)
-  return done({ ...base, category: draft.category, amount, ...optional('principal', MAN), ...optional('rate', 1) })
+  return done({ ...base, ...placed, category: draft.category, amount, ...optional('principal', MAN), ...optional('rate', 1) })
 }
 
 /** 일정 입력 창의 값 */

@@ -72,11 +72,11 @@ export function AssetForm({ initial, editing, onClose }: AssetFormProps) {
   const changeCategory = (next: FormKind) => {
     // 드롭다운은 이미 고른 항목을 눌러도 알린다.
     if (next === category) return
-    const { kind, principal, rate, maturity, assetId } = initial
+    const { kind, region, principal, rate, maturity, assetId } = initial
     const own =
       next === initial.category
-        ? { kind, principal, rate, maturity, assetId }
-        : { kind: KINDS[next][0]!, principal: '', rate: '', maturity: '', assetId: '' }
+        ? { kind, region, principal, rate, maturity, assetId }
+        : { kind: KINDS[next][0]!, region: '', principal: '', rate: '', maturity: '', assetId: '' }
     change((d) => ({ ...d, ...own, category: next }))
     setErrors({})
   }
@@ -106,7 +106,9 @@ export function AssetForm({ initial, editing, onClose }: AssetFormProps) {
     <Field label={label} type={type} value={draft[key]} onChange={set(key)} error={errors[key]} />
   )
 
-  const kinds = KINDS[category].includes(draft.kind) ? KINDS[category] : [draft.kind, ...KINDS[category]]
+  // 목록에 없는 구분(예전의 `주택` 등)으로 저장한 항목은 다른 것을 골랐다가도 되돌릴 수 있다.
+  const stored = category === initial.category ? [initial.kind, draft.kind] : [draft.kind]
+  const kinds = [...new Set([...stored.filter((kind) => !KINDS[category].includes(kind)), ...KINDS[category]])]
   const owners = data.owners.map((o) => [o.id, o.name] as const)
   const links: (readonly [string, string])[] = [
     ['', '없음'],
@@ -128,6 +130,7 @@ export function AssetForm({ initial, editing, onClose }: AssetFormProps) {
         {!editing && <Dropdown label="종류" value={category} options={KIND_OPTIONS} onChange={changeCategory} />}
         <Dropdown label="구분" value={draft.kind} options={kinds} onChange={set('kind')} />
         {stock && <TickerSearch onPick={pickTicker} />}
+        {category === 'realestate' && field('region', '지역(선택)')}
         {field('name', stock ? '종목명(선택)' : '이름')}
         <Dropdown label="명의" value={draft.ownerId} options={owners} onChange={set('ownerId')} />
         {stock ? (

@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { jeonseComposition, metrics } from '../domain/metrics'
+import { realEstateQuery } from '../domain/realestate'
 import type { AmountAsset, Asset, Category, StockAsset } from '../domain/types'
 import { displayName, inScope, positive, returnRate, stockSummary, summarize, unitPrice, valueOf } from '../domain/valuation'
 import { useStore } from '../state/store'
@@ -102,7 +103,7 @@ function Amounts({ category }: { category: Exclude<Category, 'stock'> }) {
             className="del"
             target="_blank"
             rel="noopener noreferrer"
-            href={`https://search.naver.com/search.naver?query=${encodeURIComponent(`${displayName(a, data)} 시세`)}`}
+            href={`https://search.naver.com/search.naver?query=${encodeURIComponent(realEstateQuery(a))}`}
           >
             {displayName(a, data)} 시세 검색 ›
           </a>

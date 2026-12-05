@@ -1,7 +1,10 @@
 import { act, fireEvent, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
+import { DEMO } from '../../src/data/demoData'
+import type { Repository } from '../../src/data/repository'
 import type { Mutation } from '../../src/domain/mutations'
+import type { Asset } from '../../src/domain/types'
 import { useOpenForm, type FormRequest } from '../../src/state/forms'
 import { useStore } from '../../src/state/store'
 import { click, demo, dialog, main, open, openCategory, pick, type } from './helpers'
@@ -15,7 +18,7 @@ const FIELDS: [string, string[]][] = [
   ['예/적금', [...COMMON, '이름', '명의', '금액(만원)', '금리(%, 선택)', '만기일(선택)', '메모(선택)']],
   ['연금', [...COMMON, '이름', '명의', '현재 평가금액(만원)', '원금(만원, 선택)', '메모(선택)']],
   ['전세자금', [...COMMON, '이름', '명의', '금액(만원)', '계약 만료일', '메모(선택)']],
-  ['부동산', [...COMMON, '이름', '명의', '현재 추정 금액(만원)', '메모(선택)']],
+  ['부동산', [...COMMON, '지역(선택)', '이름', '명의', '현재 추정 금액(만원)', '메모(선택)']],
   ['현금', [...COMMON, '이름', '명의', '금액(만원)', '메모(선택)']],
   ['기타', [...COMMON, '이름', '명의', '금액(만원)', '메모(선택)']],
   ['대출', [...COMMON, '이름', '명의', '잔액(만원)', '금리(%)', '만기일(선택)', '연결 자산(선택)', '메모(선택)']],
@@ -267,5 +270,97 @@ describe('what a save says about the item', () => {
     expect(saves(apply)[2]).toMatchObject({ type: 'saveLoan' })
     expect(saves(apply)[2]).not.toHaveProperty('existing')
     expect(await screen.findByRole('button', { name: /전세자금대출/ })).toBeInTheDocument()
+  })
+})
+
+describe('real estate form', () => {
+  const house: Asset = {
+    id: 'asset-house',
+    category: 'realestate',
+    kind: '주택',
+    name: '예시 집',
+    region: '예시동',
+    ownerId: 'owner-me',
+    memo: '',
+    amount: 100_000_000,
+  }
+  const withHouse = () => spy(demo({ assets: [...DEMO.assets, house] }))
+  const editHouse = async (repository: Repository) => {
+    await open(repository)
+    await openCategory('부동산')
+    await click(/^부?예시 집/)
+  }
+
+  it('saves the region and the chosen kind of a new item', async () => {
+    const { repository, apply } = spy()
+    await open(repository)
+    await click('자산 추가')
+    await pick('종류', '부동산')
+    await pick('구분', '오피스텔')
+    await type('지역(선택)', ' 예시동 ')
+    await type('이름', '예시 타워')
+    await type('현재 추정 금액(만원)', '100')
+    await click('저장')
+    expect(saves(apply)).toMatchObject([{ asset: { category: 'realestate', kind: '오피스텔', region: '예시동' } }])
+  })
+
+  it('stores no region when it is empty or the item moved to another kind', async () => {
+    const { repository, apply } = spy()
+    await open(repository)
+    await click('자산 추가')
+    await pick('종류', '부동산')
+    await type('지역(선택)', '예시동')
+    await pick('종류', '현금')
+    await type('이름', '새 통장')
+    await type('금액(만원)', '1')
+    await click('저장')
+    expect(saves(apply)[0]).not.toHaveProperty('asset.region')
+  })
+
+  it('keeps the stored 주택 kind and the region when the value is edited', async () => {
+    const { repository, apply } = withHouse()
+    await editHouse(repository)
+    expect(screen.getByLabelText('지역(선택)')).toHaveValue('예시동')
+    await type('현재 추정 금액(만원)', '20,000')
+    await click('저장')
+    expect(saves(apply)).toMatchObject([{ asset: { kind: '주택', region: '예시동', amount: 200_000_000 } }])
+  })
+
+  it('can go back to the stored 주택 kind after choosing another', async () => {
+    const { repository, apply } = withHouse()
+    await editHouse(repository)
+    await pick('구분', '빌라')
+    await pick('구분', '주택')
+    await pick('구분', '원룸')
+    await click('저장')
+    expect(saves(apply)).toMatchObject([{ asset: { kind: '원룸', region: '예시동' } }])
+  })
+
+  it('removes the region when it is cleared', async () => {
+    const { repository, apply } = withHouse()
+    await editHouse(repository)
+    await type('지역(선택)', '')
+    await click('저장')
+    expect(saves(apply)[0]).not.toHaveProperty('asset.region')
+  })
+
+  it('restores the region when a deletion is undone', async () => {
+    const { repository, apply } = withHouse()
+    await editHouse(repository)
+    await userEvent.click(within(dialog()).getByRole('button', { name: '삭제' }))
+    await userEvent.click(await screen.findByRole('button', { name: '실행 취소' }))
+    expect(saves(apply).at(-1)).toMatchObject({ type: 'saveAsset', asset: { kind: '주택', region: '예시동' } })
+  })
+
+  it('keeps a region stored on another kind of item', async () => {
+    const cash: Asset = { ...house, id: 'asset-note', category: 'cash', kind: '입출금', name: '예시 통장' }
+    const { repository, apply } = spy(demo({ assets: [...DEMO.assets, cash] }))
+    await open(repository)
+    await openCategory('현금')
+    await click(/예시 통장/)
+    expect(screen.queryByLabelText('지역(선택)')).toBeNull()
+    await type('금액(만원)', '5')
+    await click('저장')
+    expect(saves(apply)).toMatchObject([{ asset: { region: '예시동' } }])
   })
 })
