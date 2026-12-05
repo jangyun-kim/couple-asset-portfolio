@@ -188,6 +188,7 @@ h2.hd { line-height: 1.35; }
 .pr.compose i { background: #34c759; }
 .r.namerow { padding: 0; }
 .namerow .fl { border: 0; }
+.namerow .linked { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 16px 8px; }
 
 /* ---------- 점검, 일정 ---------- */
 .card.metric > span { display: block; }

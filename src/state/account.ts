@@ -5,6 +5,7 @@ import type { Portfolio } from '../domain/types'
 export type Role = 'editor' | 'viewer'
 
 export interface Account {
+  sheetId: string
   tokens: TokenProvider
   /** 이 기기에 보관한 이 시트의 마지막 데이터 */
   cached: Portfolio | null

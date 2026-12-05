@@ -10,7 +10,7 @@ import { useToast } from '../ui/Toast'
 
 /** 바로 반영되는 창. 이름은 입력칸을 벗어나거나 창을 닫을 때 저장한다. */
 export function OwnerEditor({ onClose }: { onClose(): void }) {
-  const { data, mutate, remove } = useStore()
+  const { data, mutate, remove, isOwner } = useStore()
   const toast = useToast()
   const [drafts, setDrafts] = useState<Record<string, string>>({})
   const typed = useRef<Record<string, string>>({})
@@ -59,6 +59,15 @@ export function OwnerEditor({ onClose }: { onClose(): void }) {
     }
   }
 
+  const release = async (ownerId: string) => {
+    try {
+      await mutate({ type: 'releaseOwner', ownerId })
+      toast('연결을 풀었습니다')
+    } catch (error) {
+      toast(errorMessage(error, '저장하지 못했습니다'))
+    }
+  }
+
   const close = () => {
     Object.keys(typed.current).forEach(commit)
     onClose()
@@ -84,6 +93,14 @@ export function OwnerEditor({ onClose }: { onClose(): void }) {
             >
               <div className="g">
                 <Field label={`이름 ${i + 1}`} value={drafts[o.id] ?? o.name} onChange={(v) => edit(o.id, v)} />
+                {isOwner && o.email && (
+                  <div className="linked">
+                    <span className="mu">{o.email}</span>
+                    <LoadingButton className="link" loadingLabel="푸는 중" onPress={() => release(o.id)}>
+                      연결 풀기
+                    </LoadingButton>
+                  </div>
+                )}
               </div>
             </div>
           </SwipeRow>

@@ -204,3 +204,72 @@ describe('deleting an existing item', () => {
     expect(next.assets.map((a) => a.id)).not.toContain('asset-gold')
   })
 })
+
+describe('claiming an owner', () => {
+  const claim = (ownerId: string, name: string, email = 'a@example.com'): Mutation => ({ type: 'claimOwner', ownerId, name, email })
+  const owner = (p: Portfolio, id: string) => p.owners.find((o) => o.id === id)
+  const mine = applyMutation(DEMO, claim('owner-me', '  하나 '))
+
+  it('names the owner and links the account, the same when applied twice', () => {
+    expect(owner(mine, 'owner-me')).toEqual({ id: 'owner-me', name: '하나', email: 'a@example.com' })
+    expect(applyMutation(mine, claim('owner-me', '하나'))).toEqual(mine)
+    expect(mine.assets).toEqual(DEMO.assets)
+    expect(DEMO.owners[0]).not.toHaveProperty('email')
+  })
+
+  it('follows the owner name rules', () => {
+    fails(DEMO, claim('owner-me', '  '), /이름을 입력/)
+    fails(DEMO, claim('owner-me', '전체'), /전체/)
+    fails(DEMO, claim('owner-me', ' 배우자 '), /이미 있는 명의 이름/)
+  })
+
+  it('adds a new owner for an unknown id', () => {
+    const added = applyMutation(DEMO, claim('owner-new', '하나'))
+    expect(added.owners.at(-1)).toEqual({ id: 'owner-new', name: '하나', email: 'a@example.com' })
+    expect(applyMutation(added, claim('owner-new', '하나'))).toEqual(added)
+  })
+
+  it('refuses an owner of another account', () => {
+    fails(mine, claim('owner-me', '두리', 'b@example.com'), /^이미 다른 사람이 고른 명의예요\.$/)
+    expect(owner(applyMutation(mine, claim('owner-me', '하나', ' A@Example.com ')), 'owner-me')?.name).toBe('하나')
+  })
+
+  it('refuses the joint owner', () => {
+    fails(DEMO, claim('owner-joint', '하나'), /공동/)
+  })
+
+  it('unlinks the other owners of the same account', () => {
+    const both = applyMutation(mine, claim('owner-spouse', '두리', 'b@example.com'))
+    const moved = applyMutation(both, claim('owner-new', '새이름', 'A@EXAMPLE.COM '))
+    expect(owner(moved, 'owner-me')).toEqual({ id: 'owner-me', name: '하나' })
+    expect(owner(moved, 'owner-me')).not.toHaveProperty('email')
+    expect(owner(moved, 'owner-spouse')?.email).toBe('b@example.com')
+    expect(owner(moved, 'owner-new')?.email).toBe('A@EXAMPLE.COM')
+  })
+
+  it('releases the link and keeps the name and the assets', () => {
+    const release: Mutation = { type: 'releaseOwner', ownerId: 'owner-me' }
+    const released = applyMutation(mine, release)
+    expect(owner(released, 'owner-me')).toEqual({ id: 'owner-me', name: '하나' })
+    expect(owner(released, 'owner-me')).not.toHaveProperty('email')
+    expect(released.assets).toEqual(DEMO.assets)
+    expect(applyMutation(released, release)).toEqual(released)
+    expect(applyMutation(mine, { type: 'releaseOwner', ownerId: 'gone' })).toEqual(mine)
+  })
+
+  it('keeps the link through a rename', () => {
+    const renamed = applyMutation(mine, { type: 'saveOwner', owner: { id: 'owner-me', name: '새이름' }, existing: true })
+    expect(owner(renamed, 'owner-me')).toEqual({ id: 'owner-me', name: '새이름', email: 'a@example.com' })
+  })
+
+  it('brings the link back with a restored owner unless the account has moved on', () => {
+    const added = applyMutation(DEMO, claim('owner-new', '하나'))
+    const restore: Mutation = { type: 'saveOwner', owner: added.owners.at(-1)! }
+    const deleted = applyMutation(added, { type: 'delete', target: 'owner', id: 'owner-new' })
+    expect(applyMutation(deleted, restore).owners).toEqual(added.owners)
+    const elsewhere = applyMutation(deleted, claim('owner-me', '두리'))
+    const restored = applyMutation(elsewhere, restore)
+    expect(owner(restored, 'owner-new')).toEqual({ id: 'owner-new', name: '하나' })
+    expect(owner(restored, 'owner-new')).not.toHaveProperty('email')
+  })
+})

@@ -831,6 +831,38 @@ describe('owner of the sheet', () => {
   })
 })
 
+describe('email of the account', () => {
+  it('asks Drive who is signed in', async () => {
+    const { google, repo } = setup()
+    google.state.email = 'a@example.com'
+    await expect(repo.me!()).resolves.toBe('a@example.com')
+    expect(google.calls).toHaveLength(1)
+    expect(google.calls[0]!.url.pathname).toBe('/drive/v3/about')
+    expect(google.calls[0]!.url.searchParams.get('fields')).toBe('user(emailAddress)')
+  })
+
+  it.each([401, 403, 500, 'offline', 'garbage', undefined] as const)('is unknown when the answer is %s', async (reply) => {
+    const { google, repo } = setup()
+    google.state.email = reply === undefined ? undefined : 'a@example.com'
+    google.state.fail.about = reply
+    await expect(repo.me!()).resolves.toBeNull()
+  })
+
+  it('claims and releases an owner in the sheet, twice without harm', async () => {
+    const { google, repo } = setup()
+    const claim = { type: 'claimOwner', ownerId: 'owner-me', name: '하나', email: 'a@example.com' } as const
+    await repo.apply(claim)
+    await repo.apply(claim)
+    expect(google.rows('owners')[1]).toEqual(['owner-me', '하나', 'a@example.com'])
+    expect(google.written()).toEqual(['owners'])
+    await repo.apply({ type: 'releaseOwner', ownerId: 'owner-me' })
+    const released = await repo.apply({ type: 'releaseOwner', ownerId: 'owner-me' })
+    expect(google.rows('owners')[1]).toEqual(['owner-me', '하나'])
+    expect(released.assets).toEqual(SEED.assets)
+    expect(google.written()).toEqual(['owners', 'owners'])
+  })
+})
+
 describe('saving an item the other person deleted', () => {
   it('writes nothing and releases the lock', async () => {
     const { google, repo } = setup()

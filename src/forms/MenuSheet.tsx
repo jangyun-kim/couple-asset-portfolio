@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { PrivacyLink, ShareLink } from '../screens/parts'
+import { useOpenForm } from '../state/forms'
 import { errorMessage, useStore } from '../state/store'
 import { LoadingButton } from '../ui/LoadingButton'
 import { Sheet } from '../ui/Sheet'
@@ -7,7 +8,8 @@ import { InviteSheet } from './InviteSheet'
 
 /** 홈의 설정 창 */
 export function MenuSheet({ onClose }: { onClose(): void }) {
-  const { account, exit, role, isOwner } = useStore()
+  const { account, exit, role, isOwner, email, myOwner, mutate } = useStore()
+  const openForm = useOpenForm()
   const [view, setView] = useState<'menu' | 'invite' | 'logout'>('menu')
   const [error, setError] = useState<string>()
 
@@ -20,6 +22,15 @@ export function MenuSheet({ onClose }: { onClose(): void }) {
       await account?.openShared()
     } catch (failure) {
       setError(errorMessage(failure, '시트를 열지 못했어요. 다시 눌러 주세요.'))
+    }
+  }
+
+  const disown = async (ownerId: string) => {
+    setError(undefined)
+    try {
+      await mutate({ type: 'releaseOwner', ownerId })
+    } catch (failure) {
+      setError(errorMessage(failure, '저장하지 못했습니다'))
     }
   }
 
@@ -43,6 +54,21 @@ export function MenuSheet({ onClose }: { onClose(): void }) {
 
   return (
     <Sheet title="설정" onCancel={onClose}>
+      {account && email && (
+        <>
+          <p className="mu hint">{email}</p>
+          {role === 'editor' && (
+            <button type="button" className="del blue" onClick={() => openForm({ kind: 'name' })}>
+              {myOwner ? '내 이름 바꾸기' : '내 이름 정하기'}
+            </button>
+          )}
+          {role === 'editor' && myOwner && (
+            <LoadingButton className="del" loadingLabel="푸는 중" onPress={() => disown(myOwner.id)}>
+              내가 아니에요
+            </LoadingButton>
+          )}
+        </>
+      )}
       {account && role === 'editor' && isOwner && (
         <button type="button" className="del blue" onClick={() => setView('invite')}>
           가족 초대

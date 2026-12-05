@@ -95,7 +95,7 @@ export interface Grid {
   object?: boolean
 }
 
-type Kind = 'list' | 'meta' | 'sheets' | 'create' | 'invite' | 'role' | 'owned' | 'read' | 'raw' | 'formula' | 'add' | 'lock' | 'commit' | 'release'
+type Kind = 'list' | 'meta' | 'sheets' | 'create' | 'invite' | 'role' | 'owned' | 'about' | 'read' | 'raw' | 'formula' | 'add' | 'lock' | 'commit' | 'release'
 
 /** batchUpdate 요청의 종류: 데이터를 쓰면 commit, 잠금 탭을 더하면 lock, 탭 지우기만이면 release, 그 밖은 add */
 function batchKind(requests: SheetRequest[], held: Set<number>): Kind {
@@ -122,6 +122,8 @@ export function fakeGoogle(seed: Portfolio) {
   const state = {
     canEdit: true as boolean | undefined,
     ownedByMe: true as boolean | undefined,
+    /** 로그인한 계정의 이메일. 없으면 Drive가 알려주지 않는다. */
+    email: undefined as string | undefined,
     /** 요청 종류별로 정상 응답 대신 돌려줄 것 */
     fail: {} as Partial<Record<Kind, Reply>>,
     /** 요청 종류별로, 그 요청을 처리하기 전에 한 번 기다릴 일 */
@@ -243,6 +245,8 @@ export function fakeGoogle(seed: Portfolio) {
       ? 'invite'
       : batching
       ? batchKind(body.requests ?? [], lockIds)
+      : url.pathname === '/drive/v3/about'
+      ? 'about'
       : url.hostname === 'www.googleapis.com'
       ? url.searchParams.get('fields') === 'ownedByMe' ? 'owned' : 'role'
       : method === 'GET' ? 'read' : body.valueInputOption === 'RAW' ? 'raw' : 'formula'
@@ -289,6 +293,7 @@ export function fakeGoogle(seed: Portfolio) {
     }
     if (kind === 'role') return respond(200, state.canEdit === undefined ? {} : { capabilities: { canEdit: state.canEdit } })
     if (kind === 'owned') return respond(200, state.ownedByMe === undefined ? {} : { ownedByMe: state.ownedByMe })
+    if (kind === 'about') return respond(200, { user: state.email === undefined ? {} : { emailAddress: state.email } })
     if (batching) return batch(body.requests ?? []) ? respond(200, { replies: [] }) : respond(400, { error: { code: 400 } })
     if (kind === 'read') {
       const formulas = url.searchParams.get('valueRenderOption') === 'FORMULA'

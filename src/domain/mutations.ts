@@ -1,3 +1,4 @@
+import { sameEmail } from './email'
 import { goalScope } from './goals'
 import type { Asset, Goal, Loan, Owner, Portfolio, Schedule } from './types'
 
@@ -17,6 +18,10 @@ export type Mutation =
   | ({ type: 'saveGoal'; goal: Goal; at?: number } & Edit)
   | ({ type: 'saveOwner'; owner: Owner } & Edit)
   | ({ type: 'saveSchedule'; schedule: Schedule } & Edit)
+  /** email 계정을 이 명의에 연결하고 이름을 정한다. 없는 id면 새 명의를 더한다. */
+  | { type: 'claimOwner'; ownerId: string; name: string; email: string }
+  /** 명의의 계정 연결을 푼다. 이름과 자산은 남는다. */
+  | { type: 'releaseOwner'; ownerId: string }
   | ({ type: 'delete'; target: 'asset' | 'loan' | 'goal' | 'owner' | 'schedule'; id: string } & Edit)
   | { type: 'check'; key: string; value: boolean }
   | { type: 'settings'; monthlyExpense: number }
@@ -27,6 +32,9 @@ export class RuleError extends Error {
 }
 
 const RESERVED_OWNER_NAME = '전체'
+
+/** 여럿의 것인 명의. 한 계정에 연결하지 않는다. */
+export const JOINT_OWNER_ID = 'owner-joint'
 
 /** 있는 항목은 제자리에서 바꾸고, 새 항목은 at(없으면 끝)에 넣는다. */
 function upsert<T extends { id: string }>(items: T[], item: T, at = items.length): T[] {
@@ -45,13 +53,44 @@ function followOwner(p: Portfolio, goal: Goal): Goal {
 
 const syncGoals = (p: Portfolio): Portfolio => ({ ...p, goals: p.goals.map((g) => followOwner(p, g)) })
 
-function saveOwner(p: Portfolio, owner: Owner): Portfolio {
-  const name = owner.name.trim()
+/** 앞뒤 공백을 지운 명의 이름. 쓸 수 없으면 RuleError. */
+function ownerName(p: Portfolio, id: string, value: string): string {
+  const name = value.trim()
   if (!name) throw new RuleError('명의 이름을 입력해 주세요.')
   if (name === RESERVED_OWNER_NAME) throw new RuleError(`"${RESERVED_OWNER_NAME}"는 명의 이름으로 쓸 수 없어요.`)
-  if (p.owners.some((o) => o.id !== owner.id && o.name.trim() === name)) throw new RuleError('이미 있는 명의 이름이에요.')
-  return { ...p, owners: upsert(p.owners, { ...owner, name }) }
+  if (p.owners.some((o) => o.id !== id && o.name.trim() === name)) throw new RuleError('이미 있는 명의 이름이에요.')
+  return name
 }
+
+const unlinked = ({ email: _email, ...owner }: Owner): Owner => owner
+
+/**
+ * 계정 연결은 claimOwner와 releaseOwner만 바꾼다. 있는 명의의 연결은 그대로 두고,
+ * 되살리는 명의의 연결은 그 계정이 그사이 다른 명의를 고르지 않았을 때만 되살린다.
+ */
+function saveOwner(p: Portfolio, owner: Owner): Portfolio {
+  const name = ownerName(p, owner.id, owner.name)
+  const before = p.owners.find((o) => o.id === owner.id)
+  const email = before ? before.email : p.owners.some((o) => sameEmail(o.email, owner.email)) ? undefined : owner.email
+  return { ...p, owners: upsert(p.owners, { ...unlinked(owner), name, ...(email ? { email } : {}) }) }
+}
+
+/** 한 계정은 한 명의에만 연결한다. 두 번 해도 같다. */
+function claimOwner(p: Portfolio, ownerId: string, value: string, email: string): Portfolio {
+  if (ownerId === JOINT_OWNER_ID) throw new RuleError('공동 명의는 고를 수 없어요.')
+  const account = email.trim()
+  if (!account) throw new RuleError('로그인한 계정을 확인하지 못했어요.')
+  const before = p.owners.find((o) => o.id === ownerId)
+  if (before?.email && !sameEmail(before.email, account)) throw new RuleError('이미 다른 사람이 고른 명의예요.')
+  const name = ownerName(p, ownerId, value)
+  const others = p.owners.map((o) => (o.id !== ownerId && sameEmail(o.email, account) ? unlinked(o) : o))
+  return { ...p, owners: upsert(others, { id: ownerId, name, email: account }) }
+}
+
+const releaseOwner = (p: Portfolio, id: string): Portfolio => ({
+  ...p,
+  owners: p.owners.map((o) => (o.id === id ? unlinked(o) : o)),
+})
 
 function deleteOwner(p: Portfolio, id: string): Portfolio {
   if (!p.owners.some((o) => o.id === id)) return p
@@ -150,6 +189,10 @@ export function applyMutation(p: Portfolio, m: Mutation): Portfolio {
       return saveOwner(p, m.owner)
     case 'saveSchedule':
       return saveSchedule(p, m.schedule)
+    case 'claimOwner':
+      return claimOwner(p, m.ownerId, m.name, m.email)
+    case 'releaseOwner':
+      return releaseOwner(p, m.ownerId)
     case 'delete':
       return remove(p, m.target, m.id)
     case 'check':

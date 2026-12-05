@@ -29,5 +29,11 @@ describe('privacy page and invites', () => {
   it('says that an invited account can edit', () => {
     expect(privacy).toContain('보고 고칠 수 있는 편집 권한 주기')
     expect(privacy).not.toContain('보기 권한')
+    expect(privacy).not.toContain('보기만')
+    expect(privacy).not.toContain('보기 전용')
+  })
+
+  it('says that the account email is stored in the sheet', () => {
+    expect(privacy).toContain('접속한 사람을 구분하려고 Google 계정 이메일을 사용자의 시트에 저장합니다.')
   })
 })

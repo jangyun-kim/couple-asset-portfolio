@@ -5,6 +5,7 @@ import { LOOKUP_TAB, TABS, type Tab } from './schema'
 
 const SHEETS = 'https://sheets.googleapis.com/v4/spreadsheets'
 const DRIVE = 'https://www.googleapis.com/drive/v3/files'
+const ABOUT = 'https://www.googleapis.com/drive/v3/about'
 
 export type Rows = unknown[][]
 
@@ -179,6 +180,17 @@ export function createGoogleApi(sheetId: string, tokens: TokenProvider, fetchFn:
         return result?.ownedByMe === true
       } catch {
         return false
+      }
+    },
+
+    /** 로그인한 계정의 이메일. 알 수 없으면 null. */
+    async me(): Promise<string | null> {
+      try {
+        const result = (await send(`${ABOUT}?fields=user(emailAddress)`, 'read')) as { user?: { emailAddress?: unknown } } | null
+        const email = result?.user?.emailAddress
+        return typeof email === 'string' && email.trim() ? email.trim() : null
+      } catch {
+        return null
       }
     },
 

@@ -54,13 +54,13 @@ export function BackNav() {
 
 /** 명의 선택과 명의 편집 */
 export function OwnerBar() {
-  const { data, scope, setScope, role } = useStore()
+  const { data, scope, setScope, role, myOwner } = useStore()
   const openForm = useOpenForm()
   return (
     <>
       <Segmented
         value={scope}
-        options={[['all', '전체'], ...data.owners.map((o) => [o.id, o.name] as const)]}
+        options={[['all', '전체'], ...data.owners.map((o) => [o.id, o.id === myOwner?.id ? `${o.name}(나)` : o.name] as const)]}
         onChange={setScope}
       />
       {role === 'editor' && (

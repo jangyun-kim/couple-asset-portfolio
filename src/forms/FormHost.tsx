@@ -1,10 +1,13 @@
-import { useCallback, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import type { MetricId } from '../domain/metrics'
 import type { Market } from '../domain/types'
 import { FormContext, type FormRequest } from '../state/forms'
+import { nameLater } from '../state/me'
 import { useStore, type Route } from '../state/store'
 import { AssetForm } from './AssetForm'
 import { GoalForm } from './GoalForm'
+import { MenuSheet } from './MenuSheet'
+import { NameSheet } from './NameSheet'
 import { OwnerEditor } from './OwnerEditor'
 import { ScheduleForm } from './ScheduleForm'
 import { SettingsForm } from './SettingsForm'
@@ -45,19 +48,37 @@ type OpenForm =
   | { kind: 'goal'; initial: GoalDraft; editing: boolean }
   | { kind: 'owners' }
   | { kind: 'expense' }
+  | { kind: 'menu' }
+  | { kind: 'name' }
 
 /** 입력 창을 열고 닫는다. StoreProvider 안에서 화면을 감싼다. */
 export function FormHost({ children }: { children: ReactNode }) {
-  const { data, role, nav, scope } = useStore()
+  const { data, role, nav, scope, account, email, myOwner, stale } = useStore()
   const [form, setForm] = useState<OpenForm | null>(null)
   const close = useCallback(() => setForm(null), [])
 
+  /** 이름을 물을지 이미 정한 계정. 한 번 정하면 이 화면에서는 다시 띄우지 않는다. */
+  const asked = useRef<string>(undefined)
+  const mine = myOwner !== undefined
+
+  // 새로 불러온 시트에 내 명의가 없으면 이름을 묻는다. 열린 창이 있으면 닫힐 때까지 기다린다.
+  useEffect(() => {
+    if (!account || !email || stale || asked.current === email) return
+    if (!mine && !nameLater.read(account.sheetId)) {
+      if (role !== 'editor' || form) return
+      setForm({ kind: 'name' })
+    }
+    asked.current = email
+  }, [account, email, stale, mine, role, form])
+
   const open = (request: FormRequest) => {
+    if (request.kind === 'menu') return setForm({ kind: 'menu' })
     if (role !== 'editor') return
     const ownerId = scope === 'all' ? (data.owners[0]?.id ?? '') : scope
     switch (request.kind) {
       case 'owners':
       case 'expense':
+      case 'name':
         return setForm({ kind: request.kind })
       case 'goal': {
         if (!request.id) return setForm({ kind: 'goal', initial: emptyGoal(crypto.randomUUID(), scope), editing: false })
@@ -101,6 +122,8 @@ export function FormHost({ children }: { children: ReactNode }) {
       )}
       {form?.kind === 'expense' && <SettingsForm onClose={close} />}
       {form?.kind === 'owners' && <OwnerEditor onClose={close} />}
+      {form?.kind === 'menu' && <MenuSheet onClose={close} />}
+      {form?.kind === 'name' && <NameSheet onClose={close} />}
     </FormContext.Provider>
   )
 }

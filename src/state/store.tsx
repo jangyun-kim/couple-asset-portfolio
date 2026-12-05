@@ -14,13 +14,14 @@ import { AuthRequiredError, BusyError, LoginError, SheetAccessError, type Reposi
 import { formatWon, localToday } from '../domain/format'
 import type { MetricId } from '../domain/metrics'
 import { RuleError, type Mutation } from '../domain/mutations'
-import type { Category, Portfolio, Scope } from '../domain/types'
+import type { Category, Owner, Portfolio, Scope } from '../domain/types'
 import { displayName } from '../domain/valuation'
 import { ConnectionNotice, LoginPrompt, type Problem } from '../screens/ConnectionNotice'
 import { ProgressBar } from '../ui/ProgressBar'
 import type { TabId } from '../ui/TabBar'
 import { useToast } from '../ui/Toast'
 import type { Account, Role } from './account'
+import { myOwner } from './me'
 
 export type Route =
   | { name: 'home' | 'check' | 'plan' }
@@ -41,6 +42,10 @@ export interface Store {
   role: Role
   /** 이 시트의 소유자라고 확인됐다. 가족 초대는 소유자만 한다. */
   isOwner: boolean
+  /** 로그인한 계정의 이메일. 새로 불러오며 확인하지 못했으면 null이고, 이름 기능은 보이지 않는다. */
+  email: string | null
+  /** 그 계정이 연결된 명의 */
+  myOwner: Owner | undefined
   /** 실제 시트에 연결했을 때만 있다. */
   account: Account | undefined
   /** 체험 중일 때만 있다. 첫 화면으로 돌아간다. */
@@ -175,6 +180,7 @@ export function StoreProvider({ repository, account, exit, today, children }: St
   const latest = useRef<Portfolio | null>(data)
   const [role, setRole] = useState<Role>(account?.cached ? account.role : 'viewer')
   const [isOwner, setOwner] = useState(false)
+  const [email, setEmail] = useState<string | null>(null)
   const [fresh, setFresh] = useState(false)
   const [problem, setProblem] = useState<Problem | null>(null)
   /** 저장 중에 로그인이 만료돼 다시 로그인하기를 기다린다. */
@@ -296,13 +302,15 @@ export function StoreProvider({ repository, account, exit, today, children }: St
       enqueue('loading', async () => {
         await signedIn
         try {
-          const [nextRole, owned, next] = await Promise.all([
+          const [nextRole, owned, address, next] = await Promise.all([
             repository.role(),
             repository.isOwner?.() ?? false,
+            repository.me?.() ?? null,
             repository.load(),
           ])
           setRole(nextRole)
           setOwner(owned)
+          setEmail(address)
           account?.rememberRole(nextRole)
           commit(next)
           setFresh(true)
@@ -331,8 +339,9 @@ export function StoreProvider({ repository, account, exit, today, children }: St
         } catch (error) {
           if (error instanceof SheetAccessError) setProblem(problemOf(error))
           if (!(error instanceof AuthRequiredError) || !tokens) {
-            // 다른 사람이 지운 항목이면 화면에서도 사라지게 이 저장 뒤에 조용히 다시 읽는다. 여기서 기다리면 차례 줄이 멈춘다.
-            if ('existing' in m && m.existing && error instanceof RuleError && !(error instanceof BusyError)) {
+            // 다른 사람이 지운 항목이나 먼저 고른 명의가 화면에도 보이게 이 저장 뒤에 조용히 다시 읽는다. 여기서 기다리면 차례 줄이 멈춘다.
+            const outdated = ('existing' in m && m.existing) || m.type === 'claimOwner'
+            if (outdated && error instanceof RuleError && !(error instanceof BusyError)) {
               reload(undefined, true).catch(() => {})
             }
             throw error
@@ -468,6 +477,8 @@ export function StoreProvider({ repository, account, exit, today, children }: St
     data,
     role: effectiveRole,
     isOwner,
+    email,
+    myOwner: myOwner(data, email),
     exit,
     today: today ?? localToday(),
     scope,

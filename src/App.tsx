@@ -175,6 +175,7 @@ function openSheet(
   connection.save(known ? { ...known, role } : { sheetId, role })
   setAddress(sheetId)
   const account: Account = {
+    sheetId,
     tokens,
     cached: cache.read(sheetId),
     role,

@@ -7,6 +7,8 @@ import { useKeyboardFit } from './useKeyboardFit'
 export type SheetProps = {
   title: string
   onCancel: () => void
+  /** 저장하지 않고 닫는 버튼의 이름 */
+  cancelLabel?: string
   /** 없으면 바로 반영되는 창이다. 오른쪽에 `완료`만 있고 바깥을 누르면 항상 닫힌다. */
   onSave?: () => void | Promise<void>
   saving?: boolean
@@ -14,7 +16,7 @@ export type SheetProps = {
   children: ReactNode
 }
 
-export function Sheet({ title, onCancel, onSave, saving = false, dirty = false, children }: SheetProps) {
+export function Sheet({ title, onCancel, cancelLabel = '취소', onSave, saving = false, dirty = false, children }: SheetProps) {
   const toast = useToast()
   const [pending, setPending] = useState(false)
   const panel = useRef<HTMLDivElement>(null)
@@ -35,7 +37,7 @@ export function Sheet({ title, onCancel, onSave, saving = false, dirty = false, 
     el.classList.remove('shake')
     void el.offsetWidth // 흔들림을 처음부터 다시 재생한다.
     el.classList.add('shake')
-    toast('저장하거나 취소해 주세요')
+    toast(cancelLabel === '취소' ? '저장하거나 취소해 주세요' : `저장하거나 '${cancelLabel}'를 눌러 주세요`)
   }
 
   const save = async () => {
@@ -58,7 +60,7 @@ export function Sheet({ title, onCancel, onSave, saving = false, dirty = false, 
         <div className="nav">
           {onSave ? (
             <button type="button" className="link" onClick={onCancel} disabled={busy}>
-              취소
+              {cancelLabel}
             </button>
           ) : (
             <span className="navgap" />

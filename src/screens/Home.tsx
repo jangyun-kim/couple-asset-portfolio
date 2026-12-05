@@ -1,5 +1,4 @@
 import { useState } from 'react'
-import { MenuSheet } from '../forms/MenuSheet'
 import { events } from '../domain/events'
 import { monthChange, trend } from '../domain/trend'
 import type { Category, Portfolio, Scope } from '../domain/types'
@@ -26,7 +25,7 @@ function asOf(fetchedAt: string): string {
 }
 
 export function Home() {
-  const { data, scope } = useStore()
+  const { data, scope, myOwner } = useStore()
   const [query, setQuery] = useState('')
   const searching = query.trim() !== ''
 
@@ -40,6 +39,7 @@ export function Home() {
         </span>
       </div>
       <h1>우리 자산</h1>
+      {myOwner && <p className="mu hint">{myOwner.name} 님으로 접속</p>}
       <SearchBar value={query} onChange={setQuery} />
       {searching ? (
         <SearchResults query={query} />
@@ -59,18 +59,15 @@ export function Home() {
   )
 }
 
-/** 로그아웃, 가족 초대, 체험 종료 */
+/** 이름, 로그아웃, 가족 초대, 체험 종료 */
 function SettingsEntry() {
   const { account, exit } = useStore()
-  const [open, setOpen] = useState(false)
+  const openForm = useOpenForm()
   if (!account && !exit) return null
   return (
-    <>
-      <button type="button" className="link" onClick={() => setOpen(true)}>
-        설정
-      </button>
-      {open && <MenuSheet onClose={() => setOpen(false)} />}
-    </>
+    <button type="button" className="link" onClick={() => openForm({ kind: 'menu' })}>
+      설정
+    </button>
   )
 }
 
