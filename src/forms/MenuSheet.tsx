@@ -19,7 +19,8 @@ export function MenuSheet({ onClose }: { onClose(): void }) {
     setError(undefined)
     try {
       // 로그인 창이 막히지 않게 탭 안에서 기다림 없이 부른다.
-      await account?.openShared()
+      // 지금 시트를 다시 골랐으면 바뀌는 것이 없으니 창을 닫는다.
+      if (await account?.openShared()) onClose()
     } catch (failure) {
       setError(errorMessage(failure, '시트를 열지 못했어요. 다시 눌러 주세요.'))
     }

@@ -343,6 +343,56 @@ describe('opening a shared sheet from the settings', () => {
     expect(picker.pickShared).not.toHaveBeenCalled()
   })
 
+  it('ignores the old home screen link of the previous sheet on the next launch', async () => {
+    const context = setup()
+    connected()
+    // 홈 화면 아이콘은 내 시트의 주소로 열린다.
+    history.replaceState(null, '', `/#s=${SHEET_ID}`)
+    const first = context.view()
+    await tabs()
+    await tick()
+    await click('설정')
+    sharing(context)
+    await userEvent.click(openSharedButton())
+    await waitFor(() => expect(connection.read()).toMatchObject({ sheetId: OTHER }))
+    first.unmount()
+    history.replaceState(null, '', `/#s=${SHEET_ID}`)
+    const second = context.view()
+    await tabs()
+    expect(screen.queryByRole('button', { name: '새 시트로 바꾸기' })).toBeNull()
+    expect(connection.read()!.sheetId).toBe(OTHER)
+    expect(location.hash).toBe(`#s=${OTHER}`)
+
+    // 일부러 내 시트로 돌아가면 다시 그 시트를 연다.
+    await tick()
+    await click('설정')
+    context.google.state.files = [portfolioFile(SHEET_ID), portfolioFile(OTHER)]
+    context.picker.pickShared.mockResolvedValue(SHEET_ID)
+    await userEvent.click(openSharedButton())
+    await waitFor(() => expect(connection.read()).toMatchObject({ sheetId: SHEET_ID }))
+    second.unmount()
+    history.replaceState(null, '', `/#s=${SHEET_ID}`)
+    context.view()
+    await tabs()
+    expect(connection.read()!.sheetId).toBe(SHEET_ID)
+    expect(location.hash).toBe(`#s=${SHEET_ID}`)
+  })
+
+  it('closes the menu and keeps everything when the open sheet is picked again', async () => {
+    const context = await openMenu()
+    const { google, picker } = context
+    google.state.files = [portfolioFile(SHEET_ID)]
+    picker.pickShared.mockResolvedValue(SHEET_ID)
+    await waitFor(() => expect(google.written()).toEqual(['snapshots']))
+    const before = google.calls.length
+    await userEvent.click(openSharedButton())
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(google.calls).toHaveLength(before)
+    expect(cache.read(SHEET_ID)).not.toBeNull()
+    expect(connection.read()).toEqual({ sheetId: SHEET_ID, role: 'editor' })
+    expect(screen.getByText('2억 5,200만원')).toBeInTheDocument()
+  })
+
   it('is not offered in the demo', async () => {
     const { view } = setup({ token: null })
     view()
@@ -440,7 +490,7 @@ describe('invite link', () => {
     expect(connection.read()!.sheetId).toBe(SHEET_ID)
     await click('새 시트로 바꾸기')
     await tabs()
-    expect(connection.read()!.sheetId).toBe(OTHER)
+    expect(connection.read()).toMatchObject({ sheetId: OTHER, dismissed: SHEET_ID })
     expect(cache.read(SHEET_ID)).toBeNull()
     expect(google.calls.some((c) => c.url.pathname.includes(OTHER))).toBe(true)
   })
@@ -762,6 +812,15 @@ describe('family invite', () => {
     fireEvent.click(screen.getByRole('button', { name: '공유하기' }))
     expect(share).toHaveBeenCalledWith(expect.objectContaining({ url: link }))
     Reflect.deleteProperty(navigator, 'share')
+  })
+
+  it('does not call it invited when the person stays a viewer', async () => {
+    const { google } = await openInvite()
+    google.state.invitedRole = 'reader'
+    await type('Google 계정 이메일', 'family@example.com')
+    await click('초대하기')
+    expect(await within(dialog()).findByText(/공유 설정을 열어 그 사람을 편집자로 바꿔 주세요/)).toBeInTheDocument()
+    expect(dialog()).not.toHaveTextContent('초대했어요')
   })
 
   it('requests a login within the tap when there is no token', async () => {

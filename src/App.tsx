@@ -157,22 +157,30 @@ const NOT_APP_SHEET = '이 앱의 시트가 아니에요. 초대한 사람의 "�
 /** 시트 화면에서 앱의 화면을 바꾸는 일 */
 interface Actions {
   logout(): void
-  /** 공유받은 시트를 골라 연결한다. guide는 연결한 뒤 홈 화면 추가를 안내할지. 탭 안에서 부른다. */
-  openShared(guide: boolean): Promise<void>
+  /**
+   * 공유받은 시트를 골라 연결한다. guide는 연결한 뒤 홈 화면 추가를 안내할지. 탭 안에서 부른다.
+   * 이미 연결한 시트를 골랐으면 아무것도 바꾸지 않고 true.
+   */
+  openShared(guide: boolean): Promise<boolean>
 }
 
-/** 시트를 연결하고 그 화면을 만든다. own은 방금 만들었거나 내 파일에서 찾은 시트다. */
+/**
+ * 시트를 연결하고 그 화면을 만든다. own은 방금 만들었거나 내 파일에서 찾은 시트다.
+ * replaced는 이 연결로 바꾸는 이전 시트다. 그 시트의 주소(홈 화면 아이콘)로 다시 열어도 묻지 않게 기억한다.
+ */
 function openSheet(
   { tokens, fetchFn, picker }: Services,
   sheetId: string,
   guide: boolean,
   actions: Actions,
   own = false,
+  replaced?: string,
 ): Session {
   const current = connection.read()
   const known = current?.sheetId === sheetId ? current : null
   const role = own ? 'editor' : (known?.role ?? 'viewer')
-  connection.save(known ? { ...known, role } : { sheetId, role })
+  const dismissed = replaced && replaced !== sheetId ? { dismissed: replaced } : {}
+  connection.save(known ? { ...known, role } : { sheetId, role, ...dismissed })
   setAddress(sheetId)
   const account: Account = {
     sheetId,
@@ -226,12 +234,16 @@ export default function App({ today, env = {} }: { today?: string; env?: Env }) 
       // 로그인 창은 탭 안에서 기다림 없이 연다.
       const signedIn = tokens.peek() ?? login(tokens)
       const sheetId = await services.picker.pickShared(await signedIn)
-      if (sheetId === null) return
+      if (sheetId === null) return false
+      // 지금 열린 시트를 다시 골랐으면 보관본도 연결도 그대로 둔다.
+      if (from.kind === 'sheet' && from.sheetId === sheetId) return true
       if (!(await isPortfolioSheet(sheetId, tokens, services.fetchFn))) throw new RuleError(NOT_APP_SHEET)
       // 확인하는 사이에 취소하거나 로그아웃했으면 연결하지 않는다.
-      if (shown.current !== from) return
+      if (shown.current !== from) return false
+      const replaced = from.kind === 'sheet' ? from.sheetId : undefined
       cache.clear()
-      setSession(openSheet(services, sheetId, guide, { logout, openShared }))
+      setSession(openSheet(services, sheetId, guide, { logout, openShared }, false, replaced))
+      return false
     },
     [services, tokens, logout],
   )
@@ -290,7 +302,7 @@ export default function App({ today, env = {} }: { today?: string; env?: Env }) 
           <StartChoice
             tokens={tokens}
             prepare={() => services.picker.prepare()}
-            onOpenShared={() => openShared(true)}
+            onOpenShared={async () => void (await openShared(true))}
             onCreate={createNew}
             onCancel={() => setSession({ kind: 'welcome' })}
           />
@@ -311,7 +323,8 @@ export default function App({ today, env = {} }: { today?: string; env?: Env }) 
           <SwitchSheet
             onSwitch={() => {
               cache.clear()
-              connection.save({ sheetId: linked, role: 'viewer' })
+              // 이전 시트의 주소(홈 화면 아이콘)로 다시 열어도 되돌아가자고 묻지 않는다.
+              connection.save({ sheetId: linked, role: 'viewer', dismissed: current.sheetId })
               setAddress(linked)
               setSession(enter(services, linked, actions))
             }}
