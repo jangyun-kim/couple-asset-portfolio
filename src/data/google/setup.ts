@@ -79,6 +79,25 @@ const OWN_SHEETS = "mimeType='application/vnd.google-apps.spreadsheet' and trash
 
 const unknownAnswer = () => new RequestError('이미 만든 시트가 있는지 확인하지 못했어요. 다시 눌러 주세요.')
 
+/** 시트의 탭 제목을 읽어 이 앱의 탭이 모두 있는지 본다. 읽지 못하면 unknown()으로 실패한다. */
+async function hasAppTabs(
+  send: ReturnType<typeof googleSender>,
+  sheetId: string,
+  kind: 'find' | 'verify',
+  unknown: () => Error,
+): Promise<boolean> {
+  const result = (await send(`${SHEETS}/${encodeURIComponent(sheetId)}?fields=sheets(properties(title))`, kind)) as {
+    sheets?: { properties?: { title?: unknown } }[]
+  } | null
+  if (!Array.isArray(result?.sheets)) throw unknown()
+  const titles = new Set(result.sheets.map((s) => s?.properties?.title))
+  return TABS.every((tab) => titles.has(tab))
+}
+
+/** 고른 파일이 이 앱의 시트인가. 확인하지 못하면 답하지 않고 실패한다. */
+export const isPortfolioSheet = (sheetId: string, tokens: TokenProvider, fetchFn: typeof fetch = fetch): Promise<boolean> =>
+  hasAppTabs(googleSender(tokens, fetchFn), sheetId, 'verify', () => new RequestError('고른 시트를 확인하지 못했어요. 다시 눌러 주세요.'))
+
 /**
  * 로그인한 계정이 소유하고 이 앱의 탭을 모두 가진 시트를 최근에 고친 순서로 돌려준다.
  * drive.file 권한에서는 앱이 만들었거나 고른 파일만 보이고, 그중 공유받은 것은 소유자 조건에서 빠진다.
@@ -107,16 +126,7 @@ export async function findPortfolioSheets(tokens: TokenProvider, fetchFn: typeof
     page = typeof result.nextPageToken === 'string' && result.nextPageToken ? result.nextPageToken : undefined
   } while (page)
 
-  const checked = await Promise.all(
-    files.map(async (file) => {
-      const result = (await send(`${SHEETS}/${file.id}?fields=sheets(properties(title))`, 'find')) as {
-        sheets?: { properties?: { title?: unknown } }[]
-      } | null
-      if (!Array.isArray(result?.sheets)) throw unknownAnswer()
-      const titles = new Set(result.sheets.map((s) => s?.properties?.title))
-      return TABS.every((tab) => titles.has(tab)) ? file : null
-    }),
-  )
+  const checked = await Promise.all(files.map(async (file) => ((await hasAppTabs(send, file.id, 'find', unknownAnswer)) ? file : null)))
   return checked.filter((file) => file !== null).sort((a, b) => b.modifiedAt.localeCompare(a.modifiedAt))
 }
 

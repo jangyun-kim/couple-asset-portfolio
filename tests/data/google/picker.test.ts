@@ -5,8 +5,14 @@ function install() {
   const seen: Record<string, unknown> = {}
   let respond!: (data: unknown) => void
   class DocsView {
+    constructor(viewId: unknown) {
+      seen.viewId = viewId
+    }
     setFileIds(ids: string) {
       seen.fileIds = ids
+    }
+    setOwnedByMe(me: boolean) {
+      seen.ownedByMe = me
     }
   }
   class PickerBuilder {
@@ -69,5 +75,28 @@ describe('picker', () => {
   it('explains a missing API key', async () => {
     install()
     await expect(createPicker({ clientId: '1-a', apiKey: '' }).pick('fake-sheet-id', 't')).rejects.toThrow('API 키')
+    await expect(createPicker({ clientId: '1-a', apiKey: '' }).pickShared('t')).rejects.toThrow('API 키')
   })
+
+  it('shows the spreadsheets shared with the account and returns the picked one', async () => {
+    const { seen, respond } = install()
+    const result = picker().pickShared('fake-token')
+    await vi.waitFor(() => expect(seen.visible).toBe(true))
+    expect(seen).toMatchObject({ appId: '12345', token: 'fake-token', key: 'fake-key', viewId: 's', ownedByMe: false })
+    expect(seen.fileIds).toBeUndefined()
+    respond({ action: 'loaded' })
+    respond({ action: 'picked', docs: [{ id: 'fake-shared-sheet' }] })
+    await expect(result).resolves.toBe('fake-shared-sheet')
+  })
+
+  it.each([{ action: 'cancel' }, { action: 'picked' }, { action: 'picked', docs: [{ id: '../etc' }] }])(
+    'picks no shared sheet for %o',
+    async (data) => {
+      const { seen, respond } = install()
+      const result = picker().pickShared('fake-token')
+      await vi.waitFor(() => expect(seen.visible).toBe(true))
+      respond(data)
+      await expect(result).resolves.toBeNull()
+    },
+  )
 })

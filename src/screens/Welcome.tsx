@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { login, type TokenProvider } from '../data/google/auth'
 import type { FoundSheet } from '../data/google/setup'
 import { errorMessage } from '../state/store'
@@ -85,6 +85,38 @@ const modified = (iso: string) => {
   if (Number.isNaN(date.getTime())) return '마지막 수정 시각 없음'
   const time = `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`
   return `마지막 수정 ${date.getFullYear()}년 ${date.getMonth() + 1}월 ${date.getDate()}일 ${time}`
+}
+
+export type StartChoiceProps = {
+  tokens: TokenProvider
+  /** 파일 선택기를 미리 불러온다. */
+  prepare(): void
+  /** 공유받은 시트를 골라 연다. */
+  onOpenShared(): Promise<void>
+  onCreate(): Promise<void>
+  onCancel(): void
+}
+
+/** 내 시트가 없을 때. 초대받은 사람이 모르고 빈 시트를 만들지 않게 먼저 묻는다. */
+export function StartChoice({ tokens, prepare, onOpenShared, onCreate, onCancel }: StartChoiceProps) {
+  const { run, alert } = useSignedIn(tokens)
+  useEffect(() => prepare(), [])
+  return (
+    <main className="screen soft welcome">
+      <h1>처음이신가요?</h1>
+      <p>가족에게 초대받았다면 그 시트를 열어 주세요. 파일 선택에서 초대한 사람의 &quot;우리 자산&quot; 시트를 고르면 돼요.</p>
+      <LoadingButton className="del blue primary" loadingLabel="여는 중" onPress={() => run(onOpenShared)}>
+        초대받은 시트 열기
+      </LoadingButton>
+      <LoadingButton className="del blue" loadingLabel="만드는 중" onPress={() => run(onCreate)}>
+        새로 만들기
+      </LoadingButton>
+      {alert}
+      <button type="button" className="del" onClick={onCancel}>
+        취소
+      </button>
+    </main>
+  )
 }
 
 export type ChooseSheetProps = {

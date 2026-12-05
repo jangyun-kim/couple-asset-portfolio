@@ -1,5 +1,6 @@
 /** Google 파일 선택기. drive.file 권한에서는 사용자가 고른 파일만 앱이 열 수 있다. */
 import { RequestError } from '../repository'
+import { isSheetId } from './setup'
 
 const API_SCRIPT = 'https://apis.google.com/js/api.js'
 
@@ -8,6 +9,8 @@ export interface SheetPicker {
   prepare(): void
   /** 연결한 시트만 보여주고 고르게 한다. 그 시트를 골랐으면 true. */
   pick(sheetId: string, token: string): Promise<boolean>
+  /** 공유받은 스프레드시트를 보여주고 하나를 고르게 한다. 고른 id, 고르지 않았으면 null. */
+  pickShared(token: string): Promise<string | null>
 }
 
 interface PickerData {
@@ -25,8 +28,13 @@ interface Builder {
   build(): { setVisible(visible: boolean): void }
 }
 
+interface DocsView {
+  setFileIds(ids: string): void
+  setOwnedByMe(me: boolean): void
+}
+
 interface PickerApi {
-  DocsView: new (viewId: unknown) => { setFileIds(ids: string): void }
+  DocsView: new (viewId: unknown) => DocsView
   PickerBuilder: new () => Builder
   ViewId: { SPREADSHEETS: unknown }
   Action: { PICKED: string; CANCEL: string }
@@ -77,28 +85,35 @@ function loadPicker(): Promise<PickerApi> {
 }
 
 export function createPicker({ clientId, apiKey }: { clientId: string; apiKey: string }): SheetPicker {
+  /** 스프레드시트 선택기를 띄운다. 고른 파일의 id, 취소하면 null. */
+  async function show(token: string, narrow: (view: DocsView) => void): Promise<string | null> {
+    if (!apiKey) throw new RequestError('파일 선택기를 쓸 수 없어요. API 키가 설정되지 않았어요.')
+    const api = await loadPicker()
+    const view = new api.DocsView(api.ViewId.SPREADSHEETS)
+    narrow(view)
+    return new Promise((resolve) => {
+      new api.PickerBuilder()
+        // 클라이언트 ID 앞의 숫자(프로젝트 번호)가 있어야 고른 파일의 접근 권한이 앱에 생긴다.
+        .setAppId(/^(\d+)-/.exec(clientId)?.[1] ?? '')
+        .setOAuthToken(token)
+        .setDeveloperKey(apiKey)
+        .setLocale('ko')
+        .addView(view)
+        .setCallback((data) => {
+          if (data.action === api.Action.PICKED) resolve(data.docs?.[0]?.id ?? null)
+          else if (data.action === api.Action.CANCEL) resolve(null)
+        })
+        .build()
+        .setVisible(true)
+    })
+  }
+
   return {
     prepare: () => void loadPicker().catch(() => {}),
-    async pick(sheetId, token) {
-      if (!apiKey) throw new RequestError('파일 선택기를 쓸 수 없어요. API 키가 설정되지 않았어요.')
-      const api = await loadPicker()
-      const view = new api.DocsView(api.ViewId.SPREADSHEETS)
-      view.setFileIds(sheetId)
-      return new Promise<boolean>((resolve) => {
-        new api.PickerBuilder()
-          // 클라이언트 ID 앞의 숫자(프로젝트 번호)가 있어야 고른 파일의 접근 권한이 앱에 생긴다.
-          .setAppId(/^(\d+)-/.exec(clientId)?.[1] ?? '')
-          .setOAuthToken(token)
-          .setDeveloperKey(apiKey)
-          .setLocale('ko')
-          .addView(view)
-          .setCallback((data) => {
-            if (data.action === api.Action.PICKED) resolve(data.docs?.[0]?.id === sheetId)
-            else if (data.action === api.Action.CANCEL) resolve(false)
-          })
-          .build()
-          .setVisible(true)
-      })
+    pick: async (sheetId, token) => (await show(token, (view) => view.setFileIds(sheetId))) === sheetId,
+    async pickShared(token) {
+      const id = await show(token, (view) => view.setOwnedByMe(false))
+      return isSheetId(id) ? id : null
     },
   }
 }

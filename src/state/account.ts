@@ -15,6 +15,11 @@ export interface Account {
   rememberRole(role: Role): void
   /** 이 시트를 고르는 파일 선택기 */
   picker: { prepare(): void; pick(token: string): Promise<boolean> }
+  /**
+   * 공유받은 시트를 골라 이 기기의 연결을 옮긴다. 고르지 않으면 아무것도 바꾸지 않고, 앱의 시트가 아니거나
+   * 확인하지 못하면 실패한다. 로그인 창을 열 수 있으므로 탭 안에서 기다림 없이 부른다.
+   */
+  openShared(): Promise<void>
   /** 편집 권한을 주고 초대 링크를 돌려준다. */
   invite(email: string): Promise<string>
   /** 이 시트의 연결 링크 */

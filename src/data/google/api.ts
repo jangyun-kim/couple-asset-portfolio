@@ -17,7 +17,7 @@ export interface SheetProperties {
 
 export type GoogleApi = ReturnType<typeof createGoogleApi>
 
-type Kind = 'read' | 'write' | 'batch' | 'create' | 'invite' | 'find'
+type Kind = 'read' | 'write' | 'batch' | 'create' | 'invite' | 'find' | 'verify'
 
 const OFFLINE: Record<Kind, string> = {
   read: '불러오지 못했어요. 네트워크를 확인해 주세요.',
@@ -26,6 +26,7 @@ const OFFLINE: Record<Kind, string> = {
   create: '시트를 만들지 못했어요. 네트워크를 확인하고 다시 시도해 주세요.',
   invite: '초대하지 못했어요. 네트워크를 확인하고 다시 시도해 주세요.',
   find: '이미 만든 시트가 있는지 확인하지 못했어요. 네트워크를 확인하고 다시 눌러 주세요.',
+  verify: '고른 시트를 확인하지 못했어요. 네트워크를 확인하고 다시 눌러 주세요.',
 }
 
 /**
@@ -42,6 +43,7 @@ export class BatchRejectedError extends RequestError {
 function failure(status: number, kind: Kind): Error {
   if (kind === 'batch' && status === 400) return new BatchRejectedError()
   if (kind === 'find') return new RequestError(`이미 만든 시트가 있는지 확인하지 못했어요(${status}). 잠시 후 다시 눌러 주세요.`)
+  if (kind === 'verify') return new RequestError(`고른 시트를 확인하지 못했어요(${status}). 잠시 후 다시 눌러 주세요.`)
   if (kind === 'create' && status === 403) return new PermissionError('시트를 만들 수 없어요. 로그인할 때 파일 접근 권한을 허용했는지 확인해 주세요.')
   if (kind === 'invite' && status === 400) return new RequestError('이 이메일은 초대할 수 없어요. Google 계정 이메일인지 확인해 주세요.')
   if (kind === 'invite' && (status === 403 || status === 404)) return new PermissionError('이 시트를 공유할 권한이 없어요.')

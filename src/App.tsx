@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { cache } from './data/cache'
 import { DEMO } from './data/demoData'
 import { createDemoRepository } from './data/demoRepository'
-import { createTokenProvider, type TokenProvider } from './data/google/auth'
+import { createTokenProvider, login, type TokenProvider } from './data/google/auth'
 import { connection, type Connection } from './data/google/connection'
 import { createPicker, type SheetPicker } from './data/google/picker'
 import {
@@ -10,11 +10,13 @@ import {
   findPortfolioSheets,
   invite,
   inviteLink,
+  isPortfolioSheet,
   sheetIdFromUrl,
   type FoundSheet,
 } from './data/google/setup'
 import { createSheetsRepository } from './data/google/sheetsRepository'
 import type { Repository } from './data/repository'
+import { RuleError } from './domain/mutations'
 import { FormHost } from './forms/FormHost'
 import { CategoryDetail } from './screens/CategoryDetail'
 import { Check } from './screens/Check'
@@ -25,7 +27,7 @@ import { ConnectionNotice } from './screens/ConnectionNotice'
 import { Home } from './screens/Home'
 import { InstallGuide, isStandalone } from './screens/InstallGuide'
 import { Plan } from './screens/Plan'
-import { ChooseSheet, SwitchSheet, Welcome } from './screens/Welcome'
+import { ChooseSheet, StartChoice, SwitchSheet, Welcome } from './screens/Welcome'
 import type { Account } from './state/account'
 import { useOpenForm } from './state/forms'
 import { routeKey, StoreProvider, useStore, type Route } from './state/store'
@@ -114,6 +116,8 @@ type Session =
   /** sheetId가 있으면 로그인한 뒤 열 시트 */
   | { kind: 'welcome'; sheetId?: string }
   | { kind: 'switch'; linked: string; current: Connection }
+  /** 내 시트가 없을 때. 초대받은 시트를 열지 새로 만들지 묻는다. */
+  | { kind: 'start' }
   /** 전에 만든 시트가 여럿일 때 */
   | { kind: 'choose'; sheets: FoundSheet[] }
   | { kind: 'demo'; repository: Repository }
@@ -148,12 +152,21 @@ function setAddress(sheetId: string | null) {
   history.replaceState(null, '', sheetId ? `${base}#s=${sheetId}` : base)
 }
 
+const NOT_APP_SHEET = '이 앱의 시트가 아니에요. 초대한 사람의 "우리 자산" 시트를 골라 주세요.'
+
+/** 시트 화면에서 앱의 화면을 바꾸는 일 */
+interface Actions {
+  logout(): void
+  /** 공유받은 시트를 골라 연결한다. guide는 연결한 뒤 홈 화면 추가를 안내할지. 탭 안에서 부른다. */
+  openShared(guide: boolean): Promise<void>
+}
+
 /** 시트를 연결하고 그 화면을 만든다. own은 방금 만들었거나 내 파일에서 찾은 시트다. */
 function openSheet(
   { tokens, fetchFn, picker }: Services,
   sheetId: string,
   guide: boolean,
-  logout: () => void,
+  actions: Actions,
   own = false,
 ): Session {
   const current = connection.read()
@@ -170,27 +183,28 @@ function openSheet(
     picker: { prepare: () => picker.prepare(), pick: (token) => picker.pick(sheetId, token) },
     invite: (email) => invite(sheetId, email, tokens, fetchFn),
     link: () => inviteLink(location.href, sheetId),
-    logout,
+    openShared: () => actions.openShared(false),
+    logout: actions.logout,
   }
   const repository = createSheetsRepository(sheetId, tokens, fetchFn)
   return { kind: 'sheet', sheetId, repository, account, guide: guide && !isStandalone() }
 }
 
 /** 로그인 없이 보여줄 것이 있으면 시트를, 아니면 로그인부터 받는 첫 화면을 보여준다. */
-function enter(services: Services, sheetId: string, logout: () => void): Session {
+function enter(services: Services, sheetId: string, actions: Actions): Session {
   const ready = services.tokens.peek() !== null || cache.read(sheetId) !== null
-  return ready ? openSheet(services, sheetId, false, logout) : { kind: 'welcome', sheetId }
+  return ready ? openSheet(services, sheetId, false, actions) : { kind: 'welcome', sheetId }
 }
 
 /** 주소의 링크와 이 기기의 연결로 처음 화면을 정한다. */
-function boot(services: Services, logout: () => void): Session {
+function boot(services: Services, actions: Actions): Session {
   const linked = sheetIdFromUrl(location.href)
   const current = connection.read()
   if (linked && current && linked !== current.sheetId && linked !== current.dismissed) {
     return { kind: 'switch', linked, current }
   }
   const sheetId = current?.sheetId ?? linked
-  return sheetId ? enter(services, sheetId, logout) : { kind: 'welcome' }
+  return sheetId ? enter(services, sheetId, actions) : { kind: 'welcome' }
 }
 
 export default function App({ today, env = {} }: { today?: string; env?: Env }) {
@@ -205,7 +219,28 @@ export default function App({ today, env = {} }: { today?: string; env?: Env }) 
     setSession({ kind: 'welcome' })
   }, [tokens])
 
-  const [session, setSession] = useState<Session>(() => boot(services, logout))
+  const openShared = useCallback(
+    async (guide: boolean) => {
+      const from = shown.current
+      // 로그인 창은 탭 안에서 기다림 없이 연다.
+      const signedIn = tokens.peek() ?? login(tokens)
+      const sheetId = await services.picker.pickShared(await signedIn)
+      if (sheetId === null) return
+      if (!(await isPortfolioSheet(sheetId, tokens, services.fetchFn))) throw new RuleError(NOT_APP_SHEET)
+      // 확인하는 사이에 취소하거나 로그아웃했으면 연결하지 않는다.
+      if (shown.current !== from) return
+      cache.clear()
+      setSession(openSheet(services, sheetId, guide, { logout, openShared }))
+    },
+    [services, tokens, logout],
+  )
+  const actions = useMemo<Actions>(() => ({ logout, openShared }), [logout, openShared])
+
+  const [session, setSession] = useState<Session>(() => boot(services, actions))
+  const shown = useRef(session)
+  useLayoutEffect(() => {
+    shown.current = session
+  }, [session])
   usePress()
 
   // 열려 있는 화면의 주소에 초대 링크를 넣어도 새로고침되지 않는다.
@@ -213,21 +248,21 @@ export default function App({ today, env = {} }: { today?: string; env?: Env }) 
   useEffect(() => {
     const follow = () => {
       const linked = sheetIdFromUrl(location.href)
-      if (linked && linked !== openId) setSession(boot(services, logout))
+      if (linked && linked !== openId) setSession(boot(services, actions))
     }
     window.addEventListener('hashchange', follow)
     return () => window.removeEventListener('hashchange', follow)
-  }, [services, logout, openId])
+  }, [services, actions, openId])
 
-  const openOwn = (sheetId: string) => setSession(openSheet(services, sheetId, true, logout, true))
+  const openOwn = (sheetId: string) => setSession(openSheet(services, sheetId, true, actions, true))
   const createNew = async () => openOwn(await createPortfolioSheet(tokens, services.fetchFn))
 
-  /** 전에 만든 시트가 있으면 그것을 연다. 확인하지 못하면 실패하며 아무것도 만들지 않는다. */
+  /** 전에 만든 시트가 있으면 그것을 열고, 없으면 묻는다. 확인하지 못하면 실패하며 아무것도 만들지 않는다. */
   const start = async () => {
     const found = await findPortfolioSheets(tokens, services.fetchFn)
     if (found.length > 1) return setSession({ kind: 'choose', sheets: found })
     if (found[0]) return openOwn(found[0].id)
-    await createNew()
+    setSession({ kind: 'start' })
   }
 
   function view() {
@@ -241,7 +276,7 @@ export default function App({ today, env = {} }: { today?: string; env?: Env }) 
             tokens={tokens}
             invited={sheetId !== undefined}
             onSignedIn={async () => {
-              if (sheetId) return setSession(openSheet(services, sheetId, true, logout))
+              if (sheetId) return setSession(openSheet(services, sheetId, true, actions))
               await start()
             }}
             onDemo={() => setSession({ kind: 'demo', repository: createDemoRepository(DEMO, today) })}
@@ -249,6 +284,16 @@ export default function App({ today, env = {} }: { today?: string; env?: Env }) 
           />
         )
       }
+      case 'start':
+        return (
+          <StartChoice
+            tokens={tokens}
+            prepare={() => services.picker.prepare()}
+            onOpenShared={() => openShared(true)}
+            onCreate={createNew}
+            onCancel={() => setSession({ kind: 'welcome' })}
+          />
+        )
       case 'choose':
         return (
           <ChooseSheet
@@ -267,19 +312,19 @@ export default function App({ today, env = {} }: { today?: string; env?: Env }) 
               cache.clear()
               connection.save({ sheetId: linked, role: 'viewer' })
               setAddress(linked)
-              setSession(enter(services, linked, logout))
+              setSession(enter(services, linked, actions))
             }}
             onKeep={() => {
               connection.save({ ...current, dismissed: linked })
               setAddress(current.sheetId)
-              setSession(enter(services, current.sheetId, logout))
+              setSession(enter(services, current.sheetId, actions))
             }}
           />
         )
       }
       case 'demo':
         return (
-          <StoreProvider key="demo" repository={session.repository} today={today} exit={() => setSession(boot(services, logout))}>
+          <StoreProvider key="demo" repository={session.repository} today={today} exit={() => setSession(boot(services, actions))}>
             <FormHost>
               <Shell />
             </FormHost>

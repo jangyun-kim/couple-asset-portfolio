@@ -15,7 +15,7 @@ function setup({ token = TOKEN as string | null, clientId = '123-fake' } = {}) {
   const google = fakeGoogle(DEMO)
   const tokens = fakeTokens(token)
   const request = vi.spyOn(tokens, 'request')
-  const picker = { prepare: vi.fn(), pick: vi.fn(async () => true) }
+  const picker = { prepare: vi.fn(), pick: vi.fn(async () => true), pickShared: vi.fn(async (): Promise<string | null> => null) }
   const env: Env = { clientId, tokens, fetchFn: google.fetchFn, picker }
   const view = () => render(<App today="2026-12-02" env={env} />)
   return { google, tokens, request, picker, view }
@@ -31,6 +31,8 @@ const tabs = () => screen.findByRole('navigation')
 const plus = () => screen.queryByRole('button', { name: '자산 추가' })
 const tick = () => act(() => new Promise<void>((r) => setTimeout(r, 0)))
 const names = (rows: unknown[][]) => rows.map((r) => r[3])
+const creations = (google: ReturnType<typeof fakeGoogle>) =>
+  google.calls.filter((c) => c.method === 'POST' && c.url.pathname === '/v4/spreadsheets')
 
 async function fillCash(name: string) {
   await click('자산 추가')
@@ -79,6 +81,8 @@ describe('welcome', () => {
     view()
     fireEvent.click(screen.getByRole('button', { name: '시작하기' }))
     expect(request).toHaveBeenCalledTimes(1)
+    await screen.findByRole('heading', { name: '처음이신가요?' })
+    await click('새로 만들기')
     expect(await screen.findByRole('heading', { name: '홈 화면에 추가' })).toBeInTheDocument()
     expect(screen.getByRole('main')).toHaveTextContent('공유')
     expect(connection.read()).toMatchObject({ sheetId: CREATED_ID })
@@ -100,9 +104,6 @@ describe('welcome', () => {
 })
 
 describe('starting again', () => {
-  const creations = (google: ReturnType<typeof fakeGoogle>) =>
-    google.calls.filter((c) => c.method === 'POST' && c.url.pathname === '/v4/spreadsheets')
-
   it('opens the only sheet the app made before instead of creating another', async () => {
     const { view, google, request } = setup({ token: null })
     google.state.files = [portfolioFile(SHEET_ID)]
@@ -161,6 +162,188 @@ describe('starting again', () => {
     await screen.findByRole('heading', { name: '홈 화면에 추가' })
     expect(connection.read()).toMatchObject({ sheetId: SHEET_ID })
     expect(creations(google)).toHaveLength(0)
+  })
+})
+
+const NOT_APP = '이 앱의 시트가 아니에요. 초대한 사람의 "우리 자산" 시트를 골라 주세요.'
+const openSharedButton = () => screen.getByRole('button', { name: '초대받은 시트 열기' })
+
+/** 공유받은 파일 하나를 고르는 사람 */
+function sharing(context: ReturnType<typeof setup>, file = portfolioFile(OTHER)) {
+  context.google.state.files = [file]
+  context.google.state.ownedByMe = false
+  context.picker.pickShared.mockResolvedValue(file.id)
+}
+
+/** 목록에는 내 시트가 없고, 고른 공유 파일만 확인할 수 있는 상태에서 시작하기를 누른다. */
+async function startWithoutSheets(token: string | null = TOKEN) {
+  const context = setup({ token })
+  context.view()
+  await click('시작하기')
+  await screen.findByRole('heading', { name: '처음이신가요?' })
+  return context
+}
+
+describe('starting without an own sheet', () => {
+  it('asks instead of creating, and can be cancelled', async () => {
+    const { google, picker } = await startWithoutSheets()
+    expect(openSharedButton()).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '새로 만들기' })).toBeInTheDocument()
+    expect(picker.prepare).toHaveBeenCalled()
+    await click('취소')
+    expect(screen.getByRole('button', { name: '시작하기' })).toBeInTheDocument()
+    expect(creations(google)).toHaveLength(0)
+    expect(connection.read()).toBeNull()
+  })
+
+  it('connects the picked shared sheet', async () => {
+    const context = await startWithoutSheets()
+    const { google, picker } = context
+    sharing(context)
+    await userEvent.click(openSharedButton())
+    expect(picker.pickShared).toHaveBeenCalledWith(TOKEN)
+    await screen.findByRole('heading', { name: '홈 화면에 추가' })
+    expect(connection.read()).toMatchObject({ sheetId: OTHER })
+    expect(location.hash).toBe(`#s=${OTHER}`)
+    await click('계속')
+    await tabs()
+    expect(plus()).toBeInTheDocument()
+    await click('설정')
+    expect(screen.queryByRole('button', { name: '가족 초대' })).toBeNull()
+    expect(creations(google)).toHaveLength(0)
+  })
+
+  it('asks to log in within the tap when the login has gone', async () => {
+    const context = await startWithoutSheets()
+    sharing(context)
+    context.tokens.signOut()
+    fireEvent.click(openSharedButton())
+    expect(context.request).toHaveBeenCalledTimes(1)
+    await screen.findByRole('heading', { name: '홈 화면에 추가' })
+  })
+
+  it('refuses a file without the app tabs', async () => {
+    const context = await startWithoutSheets()
+    sharing(context, { ...portfolioFile(OTHER), tabs: ['test'] })
+    await userEvent.click(openSharedButton())
+    expect(await screen.findByRole('alert')).toHaveTextContent(NOT_APP)
+    expect(screen.getByRole('heading', { name: '처음이신가요?' })).toBeInTheDocument()
+    expect(connection.read()).toBeNull()
+    expect(location.hash).toBe('')
+    expect(creations(context.google)).toHaveLength(0)
+  })
+
+  it('connects nothing when the picked file cannot be checked', async () => {
+    const context = await startWithoutSheets()
+    sharing(context)
+    context.google.state.fail.meta = 'offline'
+    await userEvent.click(openSharedButton())
+    expect(await screen.findByRole('alert')).toHaveTextContent('고른 시트를 확인하지 못했어요')
+    expect(connection.read()).toBeNull()
+    expect(creations(context.google)).toHaveLength(0)
+  })
+
+  it('does nothing when the picker is cancelled', async () => {
+    const { google, picker } = await startWithoutSheets()
+    const before = google.calls.length
+    await userEvent.click(openSharedButton())
+    expect(picker.pickShared).toHaveBeenCalledTimes(1)
+    expect(screen.getByRole('heading', { name: '처음이신가요?' })).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(google.calls).toHaveLength(before)
+    expect(connection.read()).toBeNull()
+  })
+
+  it('does not connect after the screen was left during the check', async () => {
+    const context = await startWithoutSheets()
+    sharing(context)
+    let answer!: () => void
+    context.google.state.before.meta = () => new Promise<void>((resolve) => (answer = resolve))
+    await userEvent.click(openSharedButton())
+    await click('취소')
+    await act(async () => answer())
+    await tick()
+    expect(screen.getByRole('button', { name: '시작하기' })).toBeInTheDocument()
+    expect(connection.read()).toBeNull()
+  })
+})
+
+describe('opening a shared sheet from the settings', () => {
+  async function openMenu(token: string | null = TOKEN) {
+    const context = setup({ token })
+    connected()
+    context.view()
+    await tabs()
+    await tick()
+    await click('설정')
+    return context
+  }
+
+  it('moves to the picked sheet and drops the previous cache', async () => {
+    const context = await openMenu()
+    const { google, picker } = context
+    expect(picker.prepare).toHaveBeenCalled()
+    sharing(context)
+    // 새 시트를 읽지 못해도 이전 시트의 보관본을 보여주지 않고, 초대받은 시트로 다룬다.
+    google.state.fail.read = 404
+    await userEvent.click(openSharedButton())
+    expect(await screen.findByText(/처음 한 번 파일 선택에서 이 시트를 골라 주세요/)).toBeInTheDocument()
+    expect(screen.queryByText('2억 5,200만원')).toBeNull()
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(connection.read()).toMatchObject({ sheetId: OTHER })
+    expect(location.hash).toBe(`#s=${OTHER}`)
+    expect(cache.read(SHEET_ID)).toBeNull()
+    expect(google.writes()).toEqual([])
+  })
+
+  it('shows the data of the new sheet', async () => {
+    const context = await openMenu()
+    const { google } = context
+    sharing(context)
+    google.sheet.owners[1]![1] = '새 시트 사람'
+    await userEvent.click(openSharedButton())
+    expect(await screen.findByRole('button', { name: '새 시트 사람' })).toBeInTheDocument()
+    expect(cache.read(OTHER)!.owners[0]!.name).toBe('새 시트 사람')
+    expect(cache.read(SHEET_ID)).toBeNull()
+    expect(google.calls.some((c) => c.url.pathname.includes(OTHER))).toBe(true)
+  })
+
+  it('keeps the connection and the cache for a file without the app tabs', async () => {
+    const context = await openMenu()
+    sharing(context, { ...portfolioFile(OTHER), tabs: ['test'] })
+    await userEvent.click(openSharedButton())
+    expect(await within(dialog()).findByRole('alert')).toHaveTextContent(NOT_APP)
+    expect(connection.read()!.sheetId).toBe(SHEET_ID)
+    expect(location.hash).toBe(`#s=${SHEET_ID}`)
+    expect(cache.read(SHEET_ID)).not.toBeNull()
+    expect(creations(context.google)).toHaveLength(0)
+  })
+
+  it('does nothing when the picker is cancelled', async () => {
+    const { picker } = await openMenu()
+    await userEvent.click(openSharedButton())
+    expect(picker.pickShared).toHaveBeenCalledTimes(1)
+    expect(within(dialog()).queryByRole('alert')).toBeNull()
+    expect(connection.read()!.sheetId).toBe(SHEET_ID)
+    expect(cache.read(SHEET_ID)).not.toBeNull()
+  })
+
+  it('asks to log in within the tap and shows why it failed', async () => {
+    const { request, picker } = await openMenu(null)
+    request.mockRejectedValueOnce(new Error('로그인 창이 닫혔어요.'))
+    fireEvent.click(openSharedButton())
+    expect(request).toHaveBeenCalledTimes(1)
+    expect(await within(dialog()).findByRole('alert')).toHaveTextContent('로그인 창이 닫혔어요.')
+    expect(picker.pickShared).not.toHaveBeenCalled()
+  })
+
+  it('is not offered in the demo', async () => {
+    const { view } = setup({ token: null })
+    view()
+    await click('체험하기')
+    await tabs()
+    await click('설정')
+    expect(screen.queryByRole('button', { name: '초대받은 시트 열기' })).toBeNull()
   })
 })
 
@@ -482,6 +665,20 @@ describe('logout', () => {
     expect(connection.read()).toBeNull()
     expect(tokens.peek()).toBeNull()
     expect(location.hash).toBe('')
+  })
+})
+
+describe('logout notice', () => {
+  it('says that an invited sheet can be opened again without the link', async () => {
+    const { view } = setup()
+    connected()
+    view()
+    await tabs()
+    await tick()
+    await click('설정')
+    await click('로그아웃')
+    expect(dialog()).toHaveTextContent('초대받은 시트 열기')
+    expect(dialog()).not.toHaveTextContent('링크가 필요해요')
   })
 })
 

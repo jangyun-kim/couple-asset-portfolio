@@ -1,6 +1,7 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { PrivacyLink, ShareLink } from '../screens/parts'
-import { useStore } from '../state/store'
+import { errorMessage, useStore } from '../state/store'
+import { LoadingButton } from '../ui/LoadingButton'
 import { Sheet } from '../ui/Sheet'
 import { InviteSheet } from './InviteSheet'
 
@@ -8,6 +9,19 @@ import { InviteSheet } from './InviteSheet'
 export function MenuSheet({ onClose }: { onClose(): void }) {
   const { account, exit, role, isOwner } = useStore()
   const [view, setView] = useState<'menu' | 'invite' | 'logout'>('menu')
+  const [error, setError] = useState<string>()
+
+  useEffect(() => account?.picker.prepare(), [account])
+
+  const openShared = async () => {
+    setError(undefined)
+    try {
+      // 로그인 창이 막히지 않게 탭 안에서 기다림 없이 부른다.
+      await account?.openShared()
+    } catch (failure) {
+      setError(errorMessage(failure, '시트를 열지 못했어요. 다시 눌러 주세요.'))
+    }
+  }
 
   if (view === 'invite' && account) return <InviteSheet account={account} onClose={onClose} />
 
@@ -16,7 +30,8 @@ export function MenuSheet({ onClose }: { onClose(): void }) {
       <Sheet key="logout" title="로그아웃" onCancel={onClose}>
         <p>이 기기에 저장한 로그인, 데이터, 시트 연결을 지워요. Google 시트는 그대로 남아요.</p>
         <p className="mu hint">
-          내가 만든 시트는 같은 계정으로 시작하기를 누르면 다시 열려요. 초대받은 시트를 다시 열려면 아래 링크가 필요해요.
+          내가 만든 시트는 같은 계정으로 시작하기를 누르면 다시 열려요. 초대받은 시트는 시작하기나 설정의 초대받은 시트 열기에서
+          다시 고르거나 아래 링크로 열 수 있어요.
         </p>
         <ShareLink link={account.link()} />
         <button type="button" className="del" onClick={account.logout}>
@@ -32,6 +47,18 @@ export function MenuSheet({ onClose }: { onClose(): void }) {
         <button type="button" className="del blue" onClick={() => setView('invite')}>
           가족 초대
         </button>
+      )}
+      {account && (
+        <>
+          <LoadingButton className="del blue" loadingLabel="여는 중" onPress={openShared}>
+            초대받은 시트 열기
+          </LoadingButton>
+          {error && (
+            <p className="up" role="alert">
+              {error}
+            </p>
+          )}
+        </>
       )}
       <PrivacyLink className="del blue" />
       {account && (

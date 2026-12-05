@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { findSheetIssues, TABS, toRows } from '../../../src/data/google/schema'
-import { createPortfolioSheet, findPortfolioSheets, invite, sheetIdFromUrl } from '../../../src/data/google/setup'
+import { createPortfolioSheet, findPortfolioSheets, invite, isPortfolioSheet, sheetIdFromUrl } from '../../../src/data/google/setup'
 import { createSheetsRepository } from '../../../src/data/google/sheetsRepository'
 import { AuthRequiredError, PermissionError } from '../../../src/data/repository'
 import { DEMO } from '../../../src/data/demoData'
@@ -121,6 +121,37 @@ describe('findPortfolioSheets', () => {
     const google = setup()
     google.state.fail.list = 401
     await expect(findPortfolioSheets(fakeTokens(), google.fetchFn)).rejects.toBeInstanceOf(AuthRequiredError)
+  })
+})
+
+describe('isPortfolioSheet', () => {
+  const setup = () => {
+    const google = fakeGoogle(DEMO)
+    google.state.files = [portfolioFile('sheet-app'), { ...portfolioFile('sheet-partial'), tabs: TABS.slice(1) }]
+    return google
+  }
+
+  it('is true only for a sheet that has every app tab, and writes nothing', async () => {
+    const google = setup()
+    await expect(isPortfolioSheet('sheet-app', fakeTokens(), google.fetchFn)).resolves.toBe(true)
+    await expect(isPortfolioSheet('sheet-partial', fakeTokens(), google.fetchFn)).resolves.toBe(false)
+    expect(google.writes()).toEqual([])
+  })
+
+  it('fails rather than answering when the sheet cannot be checked', async () => {
+    for (const reply of [500, 403, 404, 'offline', 'garbage'] as const) {
+      const google = setup()
+      google.state.fail.meta = reply
+      await expect(isPortfolioSheet('sheet-app', fakeTokens(), google.fetchFn)).rejects.toThrow('고른 시트를 확인하지 못했어요')
+    }
+    const empty = (async () => new Response('{}')) as typeof fetch
+    await expect(isPortfolioSheet('sheet-app', fakeTokens(), empty)).rejects.toThrow('고른 시트를 확인하지 못했어요')
+  })
+
+  it('asks for a login', async () => {
+    const google = setup()
+    google.state.fail.meta = 401
+    await expect(isPortfolioSheet('sheet-app', fakeTokens(), google.fetchFn)).rejects.toBeInstanceOf(AuthRequiredError)
   })
 })
 
