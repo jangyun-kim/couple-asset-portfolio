@@ -129,15 +129,91 @@ describe('acquireLock', () => {
     expect(wait).not.toHaveBeenCalled()
   })
 
+  it('does not retry a refused request and sends nothing more', async () => {
+    const { google, api, deps } = setup()
+    google.state.fail.lock = 403
+    await expect(acquireLock(api, deps)).rejects.toBeInstanceOf(PermissionError)
+    expect(google.batches()).toHaveLength(1)
+  })
+
   it.each([
-    [403, PermissionError],
     [500, RequestError],
     ['offline', RequestError],
-  ] as const)('does not retry other failures (%s)', async (reply, type) => {
+    ['garbage', RequestError],
+  ] as const)('does not retry an unknown result (%s) but removes the tab it may have added', async (reply, type) => {
     const { google, api, deps } = setup()
     google.state.fail.lock = reply
     await expect(acquireLock(api, deps)).rejects.toBeInstanceOf(type)
-    expect(google.batches()).toHaveLength(1)
+    const [lockRequest, cleanup] = google.batches()
+    expect(google.batches()).toHaveLength(2)
+    expect(cleanup).toEqual([{ deleteSheet: { sheetId: lockRequest![0].addSheet.properties.sheetId } }])
+  })
+
+  /** 요청은 시트에 적용됐지만 응답을 받지 못한 것처럼 보내는 fetch */
+  function losingAnswer(google: ReturnType<typeof fakeGoogle>, lost: (requests: { addSheet?: unknown; deleteSheet?: unknown }[]) => boolean) {
+    let once = false
+    return (async (input: string | URL | Request, init?: RequestInit) => {
+      const response = await google.fetchFn(input, init)
+      const requests = typeof init?.body === 'string' ? (JSON.parse(init.body).requests ?? []) : []
+      if (!once && lost(requests)) {
+        once = true
+        throw new TypeError('Failed to fetch')
+      }
+      return response
+    }) as typeof fetch
+  }
+
+  it('removes its lock when the lock request was applied but the answer was lost', async () => {
+    const { google, deps } = setup()
+    const api = createGoogleApi(SHEET_ID, fakeTokens(), losingAnswer(google, (r) => r.some((x) => x.addSheet)))
+    await expect(acquireLock(api, deps)).rejects.toBeInstanceOf(RequestError)
+    expect(google.lock()).toBeUndefined()
+  })
+
+  it('removes its lock when the takeover was applied but the answer was lost', async () => {
+    const { google, deps } = setup()
+    heldBy(google, 0)
+    const api = createGoogleApi(SHEET_ID, fakeTokens(), losingAnswer(google, (r) => r.some((x) => x.deleteSheet) && r.some((x) => x.addSheet)))
+    await expect(acquireLock(api, deps)).rejects.toBeInstanceOf(RequestError)
+    expect(google.lock()).toBeUndefined()
+  })
+
+  it('never removes the fresh lock of someone else after an unknown takeover', async () => {
+    const { google, deps } = setup()
+    heldBy(google, 0)
+    const fetchFn = (async (input: string | URL | Request, init?: RequestInit) => {
+      const requests: { addSheet?: unknown; deleteSheet?: unknown }[] =
+        typeof init?.body === 'string' ? (JSON.parse(init.body).requests ?? []) : []
+      if (requests.some((x) => x.deleteSheet) && requests.some((x) => x.addSheet)) {
+        // 넘겨받기 직전에 다른 기기가 새로 잠갔고, 넘겨받기 요청의 결과는 알 수 없다.
+        delete google.sheet[LOCK]
+        google.grid(LOCK)
+        google.sheet[LOCK] = [[1_000_000]]
+        throw new TypeError('Failed to fetch')
+      }
+      return google.fetchFn(input, init)
+    }) as typeof fetch
+    const api = createGoogleApi(SHEET_ID, fakeTokens(), fetchFn)
+    await expect(acquireLock(api, deps)).rejects.toBeInstanceOf(RequestError)
+    expect(google.lock()).toEqual([[1_000_000]])
+    expect(google.batches().at(-1)).toHaveLength(1)
+    expect(google.batches().at(-1)![0]).toHaveProperty('deleteSheet')
+  })
+
+  it.each([
+    ['more than a minute ahead', 1_000_000 + 61_000, true],
+    ['a little ahead', 1_000_000 + 30_000, false],
+  ])('treats a lock dated %s as stale: %s', async (_, at, stale) => {
+    const { google, api, deps } = setup()
+    heldBy(google, at)
+    if (stale) {
+      const lock = await acquireLock(api, deps)
+      expect(google.grid(LOCK)!.sheetId).toBe(lock.sheetId)
+      expect(google.lock()).toEqual([[1_000_000]])
+    } else {
+      await expect(acquireLock(api, deps)).rejects.toBeInstanceOf(BusyError)
+      expect(google.lock()).toEqual([[at]])
+    }
   })
 
   it('ignores a failed release', async () => {
