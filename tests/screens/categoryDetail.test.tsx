@@ -167,18 +167,18 @@ describe('other details', () => {
     await open(demo({ assets: [...DEMO.assets, house] }))
     await openCategory('부동산')
     const link = screen.getByRole('link', { name: '예시 아파트 & 1 시세 검색 ›' })
-    expect(link).toHaveAttribute('href', `https://search.naver.com/search.naver?query=${encodeURIComponent('예시 아파트 & 1 시세')}`)
+    expect(link).toHaveAttribute('href', `https://fin.land.naver.com/search?q=${encodeURIComponent('예시 아파트 & 1')}`)
     expect(link).toHaveAttribute('target', '_blank')
     expect(link).toHaveAttribute('rel', 'noopener noreferrer')
   })
 
-  it('searches a property by region, name and kind, labelled with its name', async () => {
+  it('searches a property by region and name, labelled with its name', async () => {
     const house: Asset = { id: 'asset-house', category: 'realestate', kind: '아파트', name: '엘스', region: '잠실', ownerId: 'owner-me', memo: '', amount: 1 }
     await open(demo({ assets: [...DEMO.assets, house] }))
     await openCategory('부동산')
     expect(screen.getByRole('link', { name: '엘스 시세 검색 ›' })).toHaveAttribute(
       'href',
-      `https://search.naver.com/search.naver?query=${encodeURIComponent('잠실 엘스 아파트 시세')}`,
+      `https://fin.land.naver.com/search?q=${encodeURIComponent('잠실 엘스')}`,
     )
   })
 

@@ -9,24 +9,16 @@ describe('real estate kinds', () => {
 })
 
 describe('real estate price query', () => {
-  it('joins region, name and kind', () => {
-    expect(realEstateQuery({ region: '잠실', name: '엘스', kind: '아파트' })).toBe('잠실 엘스 아파트 시세')
+  it('searches the region and the name only', () => {
+    expect(realEstateQuery({ region: '잠실', name: '엘스' })).toBe('잠실 엘스')
   })
 
-  it('does not repeat a kind the name already has', () => {
-    expect(realEstateQuery({ name: '잠실 엘스 아파트', kind: '아파트' })).toBe('잠실 엘스 아파트 시세')
-  })
-
-  it('leaves out the 기타 kind', () => {
-    expect(realEstateQuery({ region: '잠실', name: '예시 건물', kind: '기타' })).toBe('잠실 예시 건물 시세')
+  it('does not repeat a region the name already has', () => {
+    expect(realEstateQuery({ region: '잠실', name: '잠실 엘스' })).toBe('잠실 엘스')
   })
 
   it('trims the parts and leaves out empty ones', () => {
-    expect(realEstateQuery({ region: '  ', name: ' 엘스 ', kind: '' })).toBe('엘스 시세')
-    expect(realEstateQuery({ region: ' 잠실 ', name: '', kind: '토지' })).toBe('잠실 토지 시세')
-  })
-
-  it('keeps a stored kind that is no longer offered', () => {
-    expect(realEstateQuery({ name: '예시 집', kind: '주택' })).toBe('예시 집 주택 시세')
+    expect(realEstateQuery({ region: '  ', name: ' 엘스 ' })).toBe('엘스')
+    expect(realEstateQuery({ region: ' 잠실 ', name: '' })).toBe('잠실')
   })
 })
