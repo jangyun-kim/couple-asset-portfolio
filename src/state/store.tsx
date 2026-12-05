@@ -10,7 +10,7 @@ import {
   type ReactNode,
 } from 'react'
 import { login } from '../data/google/auth'
-import { AuthRequiredError, LoginError, SheetAccessError, type Repository } from '../data/repository'
+import { AuthRequiredError, BusyError, LoginError, SheetAccessError, type Repository } from '../data/repository'
 import { formatWon, localToday } from '../domain/format'
 import type { MetricId } from '../domain/metrics'
 import { RuleError, type Mutation } from '../domain/mutations'
@@ -330,7 +330,13 @@ export function StoreProvider({ repository, account, exit, today, children }: St
           return
         } catch (error) {
           if (error instanceof SheetAccessError) setProblem(problemOf(error))
-          if (!(error instanceof AuthRequiredError) || !tokens) throw error
+          if (!(error instanceof AuthRequiredError) || !tokens) {
+            // 다른 사람이 지운 항목이면 화면에서도 사라지게 이 저장 뒤에 조용히 다시 읽는다. 여기서 기다리면 차례 줄이 멈춘다.
+            if ('existing' in m && m.existing && error instanceof RuleError && !(error instanceof BusyError)) {
+              reload(undefined, true).catch(() => {})
+            }
+            throw error
+          }
           setNeedsAuth(true)
           await new Promise<void>((resolve, reject) => {
             const close = (then: () => void) => () => {
@@ -342,7 +348,7 @@ export function StoreProvider({ repository, account, exit, today, children }: St
         }
       }
     },
-    [repository, tokens, commit, settleLater],
+    [repository, tokens, commit, settleLater, reload],
   )
 
   const mutate = useCallback(
@@ -366,7 +372,7 @@ export function StoreProvider({ repository, account, exit, today, children }: St
         const removed = await enqueue('saving', async () => {
           await signedIn
           const found = latest.current && restoration(latest.current, target, id)
-          if (found) await save({ type: 'delete', target, id })
+          if (found) await save({ type: 'delete', target, id, existing: true })
           return found
         })
         if (!removed) return

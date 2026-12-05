@@ -3,8 +3,8 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { DEMO } from '../../src/data/demoData'
 import { createDemoRepository } from '../../src/data/demoRepository'
-import { AuthRequiredError, type Repository } from '../../src/data/repository'
-import type { Mutation } from '../../src/domain/mutations'
+import { AuthRequiredError, BusyError, type Repository } from '../../src/data/repository'
+import { RuleError, type Mutation } from '../../src/domain/mutations'
 import type { Asset, Portfolio } from '../../src/domain/types'
 import type { Account } from '../../src/state/account'
 import { SETTLE_DELAYS, StoreProvider, useStore, type Store } from '../../src/state/store'
@@ -410,5 +410,46 @@ describe('store', () => {
     expect(store.current.scope).toBe('o4')
     await act(() => store.current.remove('owner', 'o4'))
     expect(store.current.scope).toBe('all')
+  })
+})
+
+describe('reload after a refused edit', () => {
+  /** 저장은 error로 실패하고, 그 뒤의 불러오기에는 다른 사람이 지운 자산이 없다. */
+  function refusing(error: Error) {
+    const base = createDemoRepository(DEMO, '2026-12-02')
+    const loads = { count: 0 }
+    const repository: Repository = {
+      ...base,
+      async load() {
+        const data = await base.load()
+        return (loads.count += 1) === 1 ? data : { ...data, assets: data.assets.slice(1) }
+      },
+      apply: () => Promise.reject(error),
+    }
+    return { repository, loads }
+  }
+
+  const edit: Mutation = { type: 'saveAsset', asset: DEMO.assets[0]!, existing: true }
+
+  it('reads again after the failed save, so the deleted item disappears', async () => {
+    const { repository, loads } = refusing(new RuleError('x'))
+    const store = await setup(repository)
+    await act(() => expect(store.current.mutate(edit)).rejects.toThrow('x'))
+    await tick()
+    expect(loads.count).toBe(2)
+    expect(store.current.data.assets.map((a) => a.id)).not.toContain(DEMO.assets[0]!.id)
+    expect(store.current.status).toBe('idle')
+  })
+
+  it.each([
+    ['someone else is saving', edit, new BusyError()],
+    ['the save added an item', { type: 'saveAsset', asset: cash } as Mutation, new RuleError('x')],
+    ['the failure is not a rule', edit, new Error('x')],
+  ])('does not read again when %s', async (_why, m, error) => {
+    const { repository, loads } = refusing(error)
+    const store = await setup(repository)
+    await act(() => expect(store.current.mutate(m)).rejects.toBe(error))
+    await tick()
+    expect(loads.count).toBe(1)
   })
 })

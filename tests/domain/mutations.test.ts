@@ -189,3 +189,18 @@ describe('saving an existing item', () => {
     expect(() => applyMutation(removed(owned), plain as Mutation)).not.toThrow()
   })
 })
+
+describe('deleting an existing item', () => {
+  const targets = ['asset', 'loan', 'goal', 'owner', 'schedule'] as const
+
+  it.each(targets)('refuses a %s that is already gone', (target) => {
+    const m: Mutation = { type: 'delete', target, id: 'ghost', existing: true }
+    expect(() => applyMutation(DEMO, m)).toThrow('다른 곳에서 삭제한 항목이에요.')
+    expect(() => applyMutation(DEMO, { type: 'delete', target, id: 'ghost' })).not.toThrow()
+  })
+
+  it('deletes one that is still there', () => {
+    const next = applyMutation(DEMO, { type: 'delete', target: 'asset', id: 'asset-gold', existing: true })
+    expect(next.assets.map((a) => a.id)).not.toContain('asset-gold')
+  })
+})

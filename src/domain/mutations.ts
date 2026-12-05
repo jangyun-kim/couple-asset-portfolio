@@ -2,8 +2,8 @@ import { goalScope } from './goals'
 import type { Asset, Goal, Loan, Owner, Portfolio, Schedule } from './types'
 
 /**
- * 있던 항목을 고치는 저장. 그 id가 없으면(다른 사람이 지웠으면) 되살리지 않고 RuleError.
- * 새 항목과 삭제 실행 취소에는 붙이지 않는다.
+ * 있던 항목을 고치거나 지우는 저장. 그 id가 없으면(다른 사람이 지웠으면) 아무것도 바꾸지 않고 RuleError라서,
+ * 지운 항목을 되살리거나 지우지 않은 삭제의 실행 취소를 만들지 않는다. 새 항목과 삭제 실행 취소에는 붙이지 않는다.
  */
 type Edit = { existing?: true }
 
@@ -17,7 +17,7 @@ export type Mutation =
   | ({ type: 'saveGoal'; goal: Goal; at?: number } & Edit)
   | ({ type: 'saveOwner'; owner: Owner } & Edit)
   | ({ type: 'saveSchedule'; schedule: Schedule } & Edit)
-  | { type: 'delete'; target: 'asset' | 'loan' | 'goal' | 'owner' | 'schedule'; id: string }
+  | ({ type: 'delete'; target: 'asset' | 'loan' | 'goal' | 'owner' | 'schedule'; id: string } & Edit)
   | { type: 'check'; key: string; value: boolean }
   | { type: 'settings'; monthlyExpense: number }
 
@@ -113,7 +113,7 @@ function remove(p: Portfolio, target: Extract<Mutation, { type: 'delete' }>['tar
   }
 }
 
-/** 고치려는 항목이 아직 있는가 */
+/** 고치거나 지우려는 항목이 아직 있는가 */
 function stillThere(p: Portfolio, m: Mutation): boolean {
   const has = (items: { id: string }[], id: string) => items.some((x) => x.id === id)
   switch (m.type) {
@@ -127,6 +127,10 @@ function stillThere(p: Portfolio, m: Mutation): boolean {
       return !m.existing || has(p.owners, m.owner.id)
     case 'saveSchedule':
       return !m.existing || has(p.schedules, m.schedule.id)
+    case 'delete': {
+      const lists = { asset: p.assets, loan: p.loans, goal: p.goals, owner: p.owners, schedule: p.schedules }
+      return !m.existing || has(lists[m.target], m.id)
+    }
     default:
       return true
   }

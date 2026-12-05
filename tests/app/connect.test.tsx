@@ -572,21 +572,40 @@ describe('family invite', () => {
 })
 
 describe('editing what the other person deleted', () => {
-  it('keeps the form open with the reason and does not bring the item back', async () => {
-    const { view, google } = setup()
+  /** 정기예금 수정 창을 연 뒤 다른 사람이 그 행을 지운다. */
+  async function openDeleted() {
+    const context = setup()
     connected()
-    view()
+    context.view()
     await tabs()
     await tick()
     await click(/^.?예\/적금\s*\d+개 항목/)
     await click(/^예?정기예금/)
-    const rows = google.sheet.assets
+    const rows = context.google.sheet.assets
     rows.splice(rows.findIndex((r) => r[0] === 'asset-deposit'), 1)
+    return context
+  }
+
+  const staleRow = () => within(screen.getByRole('main')).queryByRole('button', { name: /^예?정기예금/ })
+
+  it('keeps the form open with the reason and does not bring the item back', async () => {
+    const { google } = await openDeleted()
+    expect(staleRow()).not.toBeNull()
     await type('금액(만원)', '3,000')
     await userEvent.click(within(dialog()).getByRole('button', { name: '저장' }))
     expect(await screen.findByText('다른 곳에서 삭제한 항목이에요. 창을 닫고 확인해 주세요.')).toBeInTheDocument()
+    await waitFor(() => expect(staleRow()).toBeNull())
     expect(screen.getByLabelText('금액(만원)')).toHaveValue('3,000')
     expect(google.rows('assets').map((r) => r[0])).not.toContain('asset-deposit')
+    expect(google.written()).toEqual([])
+  })
+
+  it('offers no undo when deleting it, and removes the stale row', async () => {
+    const { google } = await openDeleted()
+    await userEvent.click(within(dialog()).getByRole('button', { name: '삭제' }))
+    expect(await screen.findByText('다른 곳에서 삭제한 항목이에요. 창을 닫고 확인해 주세요.')).toBeInTheDocument()
+    await waitFor(() => expect(staleRow()).toBeNull())
+    expect(screen.queryByRole('button', { name: '실행 취소' })).toBeNull()
     expect(google.written()).toEqual([])
   })
 })

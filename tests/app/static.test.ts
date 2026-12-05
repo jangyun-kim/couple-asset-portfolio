@@ -24,3 +24,10 @@ describe('static files', () => {
     expect(privacy).not.toMatch(/[\w.]+@[\w-]+\.\w+/)
   })
 })
+
+describe('privacy page and invites', () => {
+  it('says that an invited account can edit', () => {
+    expect(privacy).toContain('보고 고칠 수 있는 편집 권한 주기')
+    expect(privacy).not.toContain('보기 권한')
+  })
+})
