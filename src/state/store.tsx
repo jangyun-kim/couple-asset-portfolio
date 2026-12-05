@@ -11,6 +11,7 @@ import {
 } from 'react'
 import { login } from '../data/google/auth'
 import { AuthRequiredError, BusyError, LoginError, SheetAccessError, type Repository } from '../data/repository'
+import { sameEmail } from '../domain/email'
 import { formatWon, localToday } from '../domain/format'
 import type { MetricId } from '../domain/metrics'
 import { RuleError, type Mutation } from '../domain/mutations'
@@ -97,6 +98,12 @@ export function useStore(): Store {
   if (!store) throw new Error('StoreProvider가 필요합니다')
   return store
 }
+
+/** 로그인한 계정의 이메일을 확인하지 못해 명의를 연결하지 않았다. */
+export const EMAIL_UNKNOWN = '로그인한 계정을 확인하지 못했어요. 잠시 후 다시 눌러 주세요.'
+
+/** 이름을 고른 뒤 다른 계정으로 로그인해 명의를 연결하지 않았다. */
+export const ACCOUNT_CHANGED = '로그인한 계정이 바뀌었어요. 명의를 다시 골라 주세요.'
 
 /** 오류를 화면에 보여줄 문장으로 바꾼다. */
 export function errorMessage(error: unknown, fallback: string): string {
@@ -206,6 +213,33 @@ export function StoreProvider({ repository, account, exit, today, children }: St
   const alive = useRef(true)
   /** 마지막 불러오기나 저장으로 확인한 권한 */
   const confirmedRole = useRef<Role>('viewer')
+  /** 확인한 이메일과 그때의 로그인(토큰). 같은 로그인 동안에는 다시 확인하지 못해도 유지한다. */
+  const known = useRef<{ email: string | null; token: string | null }>({ email: null, token: null })
+  /** 마지막으로 이메일을 확인해 본 로그인. 로그인이 바뀌면 다시 확인한다. */
+  const checked = useRef<string | null | undefined>(undefined)
+
+  /** 그 로그인에서 읽은 이메일을 반영한다. 읽지 못했고 로그인이 바뀌었으면 이전 사람의 이메일을 지운다. */
+  const learnEmail = useCallback((address: string | null, token: string | null) => {
+    checked.current = token
+    if (address !== null) known.current = { email: address, token }
+    else if (token !== known.current.token) known.current = { email: null, token: null }
+    setEmail(known.current.email)
+  }, [])
+
+  /**
+   * 로그인이 바뀌었으면(다시 로그인, 다른 계정) 이메일을 다시 읽는다. again이면 아직 모르는 이메일도 다시 읽어 본다.
+   * 확인한 이메일을 돌려준다. 실제 시트가 아니면 하지 않는다.
+   */
+  const confirmEmail = useCallback(
+    async (again = false): Promise<string | null> => {
+      const token = tokens?.peek() ?? null
+      if (!repository.me || token === null) return known.current.email
+      if (token === checked.current && !(again && known.current.email === null)) return known.current.email
+      learnEmail(await repository.me(), token)
+      return known.current.email
+    },
+    [tokens, repository, learnEmail],
+  )
 
   const commit = useCallback((next: Portfolio) => {
     latest.current = next
@@ -324,6 +358,7 @@ export function StoreProvider({ repository, account, exit, today, children }: St
     (signedIn?: Promise<unknown>, quiet = false) =>
       enqueue('loading', async () => {
         await signedIn
+        const token = tokens?.peek() ?? null
         try {
           const [nextRole, owned, address, next] = await Promise.all([
             repository.role(),
@@ -334,7 +369,7 @@ export function StoreProvider({ repository, account, exit, today, children }: St
           setRole(nextRole)
           confirmedRole.current = nextRole
           setOwner(owned)
-          setEmail(address)
+          learnEmail(address, token)
           account?.rememberRole(nextRole)
           commit(next)
           setFresh(true)
@@ -342,11 +377,13 @@ export function StoreProvider({ repository, account, exit, today, children }: St
           settleLater()
           recordLater()
         } catch (error) {
+          // 다른 로그인으로 바뀌었는데 확인하지 못했으면 이전 사람의 이메일을 보여주지 않는다.
+          if (token !== null && token !== known.current.token) learnEmail(null, token)
           if (!quiet && !(error instanceof AuthRequiredError)) setProblem(problemOf(error))
           throw error
         }
       }),
-    [repository, account, enqueue, commit, settleLater, recordLater],
+    [repository, account, tokens, enqueue, commit, settleLater, recordLater, learnEmail],
   )
 
   const refresh = useCallback(() => reload(signIn()), [reload, signIn])
@@ -356,6 +393,13 @@ export function StoreProvider({ repository, account, exit, today, children }: St
     async (m: Mutation) => {
       for (;;) {
         try {
+          // 로그인이 바뀌었으면(저장 탭의 로그인, 다시 로그인) 보여줄 이메일을 다시 확인한다.
+          const address = await confirmEmail(m.type === 'claimOwner')
+          // 명의에는 지금 로그인한 계정의 이메일만 연결한다. 바뀌었거나 확인하지 못했으면 쓰지 않는다.
+          if (tokens && m.type === 'claimOwner') {
+            if (address === null) throw new RuleError(EMAIL_UNKNOWN)
+            if (!sameEmail(address, m.email)) throw new RuleError(ACCOUNT_CHANGED)
+          }
           commit(await repository.apply(m))
           setFresh(true)
           setProblem(null)
@@ -384,7 +428,7 @@ export function StoreProvider({ repository, account, exit, today, children }: St
         }
       }
     },
-    [repository, tokens, commit, settleLater, recordLater, reload],
+    [repository, tokens, commit, settleLater, recordLater, reload, confirmEmail],
   )
 
   const mutate = useCallback(

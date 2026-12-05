@@ -8,7 +8,7 @@ import { connection } from '../../src/data/google/connection'
 import { nameLater } from '../../src/state/me'
 import type { Portfolio } from '../../src/domain/types'
 import { fakeGoogle, fakeTokens, SHEET_ID, TOKEN } from '../data/google/fakeGoogle'
-import { click, dialog, main, type } from '../screens/helpers'
+import { click, dialog, main, pick, type } from '../screens/helpers'
 
 const A = 'a@example.com'
 const B = 'b@example.com'
@@ -217,6 +217,113 @@ describe('asking for a name', () => {
     await click('설정')
     expect(screen.queryByRole('button', { name: /내 이름|내가 아니에요/ })).toBeNull()
     expect(dialog()).not.toHaveTextContent(A)
+  })
+})
+
+const becomeVisible = async () => {
+  Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true })
+  await act(async () => void document.dispatchEvent(new Event('visibilitychange')))
+  await tick()
+  Reflect.deleteProperty(document, 'visibilityState')
+}
+
+/** 다음 로그인은 다른 토큰(다른 로그인)을 준다. */
+function nextLogin(context: ReturnType<typeof setup>, token = 'fake-token-b') {
+  context.request.mockImplementationOnce(async () => {
+    context.tokens.token = token
+    return token
+  })
+}
+
+describe('the signed-in email', () => {
+  it('is kept while the same login is in use when a quiet reload cannot read it', async () => {
+    const context = await start()
+    context.google.state.fail.about = 500
+    await becomeVisible()
+    await userEvent.click(choice(/본인/))
+    await type('이름', '하나')
+    await save()
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(ownerRows(context)[0]).toEqual(['owner-me', '하나', A])
+  })
+
+  it('tells when saving the name without a confirmed email', async () => {
+    const context = await start()
+    // 다른 로그인으로 바뀌었는데 이메일을 확인하지 못했다.
+    context.tokens.token = 'fake-token-b'
+    context.google.state.fail.about = 500
+    await becomeVisible()
+    await userEvent.click(choice(/본인/))
+    await type('이름', '하나')
+    await save()
+    expect(screen.getByRole('status')).toHaveTextContent('로그인한 계정을 확인하지 못했어요')
+    expect(prompt()).toBeInTheDocument()
+    expect(edits(context.google)).toEqual([])
+  })
+
+  it('never links the previous account after logging in again with another one during the save', async () => {
+    const context = await start()
+    await userEvent.click(choice(/본인/))
+    await type('이름', '하나')
+    context.google.state.fail.commit = 401
+    await save()
+    const again = await screen.findByRole('dialog', { name: '다시 로그인' })
+    context.google.state.fail.commit = undefined
+    context.google.state.email = B
+    nextLogin(context)
+    fireEvent.click(within(again).getByRole('button', { name: 'Google로 계속' }))
+    expect(await screen.findByText(/로그인한 계정이 바뀌었어요/)).toBeInTheDocument()
+    expect(ownerRows(context).some((row) => row.includes(A))).toBe(false)
+    expect(edits(context.google)).toEqual([])
+  })
+
+  it('links the same account after logging in again during the save', async () => {
+    const context = await start()
+    await userEvent.click(choice(/본인/))
+    await type('이름', '하나')
+    context.google.state.fail.commit = 401
+    await save()
+    const again = await screen.findByRole('dialog', { name: '다시 로그인' })
+    context.google.state.fail.commit = undefined
+    nextLogin(context)
+    fireEvent.click(within(again).getByRole('button', { name: 'Google로 계속' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(ownerRows(context)[0]).toEqual(['owner-me', '하나', A])
+  })
+
+  describe('after logging in again during another save', () => {
+    const both = linked({ 'owner-me': ['하나', A], 'owner-spouse': ['두리', B] })
+
+    async function saveWithRelogin(context: ReturnType<typeof setup>) {
+      await click('자산 추가')
+      await pick('종류', '현금')
+      await type('이름', '새 통장')
+      await type('금액(만원)', '100')
+      context.google.state.fail.commit = 401
+      await save()
+      const again = await screen.findByRole('dialog', { name: '다시 로그인' })
+      context.google.state.fail.commit = undefined
+      nextLogin(context)
+      fireEvent.click(within(again).getByRole('button', { name: 'Google로 계속' }))
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    }
+
+    it('shows the new account', async () => {
+      const context = await start(setup({ seed: both }))
+      expect(main()).toHaveTextContent('하나 님으로 접속')
+      context.google.state.email = B
+      await saveWithRelogin(context)
+      expect(await screen.findByRole('button', { name: '두리(나)' })).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: '하나' })).toBeInTheDocument()
+    })
+
+    it('shows nobody when the new account cannot be confirmed', async () => {
+      const context = await start(setup({ seed: both }))
+      context.google.state.fail.about = 500
+      await saveWithRelogin(context)
+      expect(await screen.findByRole('button', { name: '하나' })).toBeInTheDocument()
+      expect(main()).not.toHaveTextContent('(나)')
+    })
   })
 })
 

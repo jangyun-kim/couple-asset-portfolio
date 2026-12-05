@@ -3,7 +3,7 @@ import { sameEmail } from '../domain/email'
 import { JOINT_OWNER_ID } from '../domain/mutations'
 import { Tick } from '../screens/parts'
 import { nameLater } from '../state/me'
-import { errorMessage, useStore } from '../state/store'
+import { EMAIL_UNKNOWN, errorMessage, useStore } from '../state/store'
 import { Field } from '../ui/Field'
 import { List } from '../ui/List'
 import { Sheet } from '../ui/Sheet'
@@ -36,7 +36,8 @@ export function NameSheet({ onClose }: { onClose(): void }) {
   }
 
   const save = async () => {
-    if (!email) return
+    // 로그인한 계정을 확인하지 못했으면 연결하지 않고 알린다.
+    if (!email) return toast(EMAIL_UNKNOWN)
     if (!chosen) return toast('명의를 골라 주세요.')
     try {
       await mutate({ type: 'claimOwner', ownerId: chosen, name, email })
