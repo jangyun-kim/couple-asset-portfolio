@@ -128,25 +128,28 @@ export function createGoogleApi(sheetId: string, tokens: TokenProvider, fetchFn:
       }
     },
 
-    /** 모든 탭의 sheetId·제목·격자 크기. 응답이 온전하지 않으면 실패한다. */
+    /**
+     * 격자 탭의 sheetId·제목·격자 크기. 차트·그림만 있는 탭은 gridProperties가 없으므로 빼고,
+     * 앱이 쓰는 탭이 목록에 없으면 쓰는 쪽이 거절한다. 그 밖에 응답이 온전하지 않으면 실패한다.
+     */
     async sheets(): Promise<SheetProperties[]> {
       const fields = 'sheets.properties(sheetId,title,gridProperties(rowCount,columnCount))'
       const result = (await send(`${SHEETS}/${id}?fields=${encodeURIComponent(fields)}`, 'read')) as {
         sheets?: { properties?: { sheetId?: unknown; title?: unknown; gridProperties?: { rowCount?: unknown; columnCount?: unknown } } }[]
       } | null
-      const list = Array.isArray(result?.sheets) ? result.sheets : null
-      // 첫 탭의 sheetId 0은 응답에서 빠질 수 있다.
-      const parsed = list?.map((sheet) => ({
-        sheetId: sheet?.properties?.sheetId ?? 0,
-        title: sheet?.properties?.title,
-        rowCount: sheet?.properties?.gridProperties?.rowCount,
-        columnCount: sheet?.properties?.gridProperties?.columnCount,
-      }))
+      const unreadable = () => new RequestError('Google의 응답을 읽지 못했어요. 다시 시도해 주세요.')
+      if (!Array.isArray(result?.sheets)) throw unreadable()
       const whole = (v: unknown): v is number => Number.isInteger(v) && (v as number) >= 0
-      if (!parsed?.every((s) => whole(s.sheetId) && typeof s.title === 'string' && whole(s.rowCount) && whole(s.columnCount))) {
-        throw new RequestError('Google의 응답을 읽지 못했어요. 다시 시도해 주세요.')
-      }
-      return parsed as SheetProperties[]
+      return result.sheets.flatMap((sheet) => {
+        const p = sheet?.properties
+        // 첫 탭의 sheetId 0은 응답에서 빠질 수 있다.
+        const sheetId = p?.sheetId ?? 0
+        if (!whole(sheetId) || typeof p?.title !== 'string') throw unreadable()
+        if (p.gridProperties === undefined) return []
+        const { rowCount, columnCount } = p.gridProperties
+        if (!whole(rowCount) || !whole(columnCount)) throw unreadable()
+        return [{ sheetId, title: p.title, rowCount, columnCount }]
+      })
     },
 
     batch,

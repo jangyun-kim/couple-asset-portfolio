@@ -59,6 +59,14 @@ describe('acquireLock', () => {
     expect(google.lock()).toEqual([[41_000]])
   })
 
+  it('waits for a held lock with a chart tab in the sheet', async () => {
+    const { google, api, wait, deps } = setup()
+    google.addObjectSheet('차트')
+    heldBy(google, 1_000_000)
+    await expect(acquireLock(api, deps)).rejects.toBeInstanceOf(BusyError)
+    expect(wait).toHaveBeenCalledTimes(3)
+  })
+
   it('gets the lock once the other device lets it go', async () => {
     const { google, api, deps } = setup()
     heldBy(google, 1_000_000)

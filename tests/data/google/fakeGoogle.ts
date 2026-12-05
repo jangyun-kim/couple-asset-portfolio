@@ -91,6 +91,8 @@ export interface Grid {
   hidden: boolean
   rowCount: number
   columnCount: number
+  /** 차트·그림만 있는 탭. Sheets는 gridProperties를 주지 않고, 칸을 쓰거나 늘릴 수 없다. */
+  object?: boolean
 }
 
 type Kind = 'list' | 'meta' | 'sheets' | 'create' | 'invite' | 'role' | 'read' | 'raw' | 'formula' | 'add' | 'lock' | 'commit' | 'release'
@@ -188,6 +190,7 @@ export function fakeGoogle(seed: Portfolio) {
         const title = titleOf(sheetId)
         if (title === undefined || !(Number.isInteger(length) && length > 0) || (dimension !== 'ROWS' && dimension !== 'COLUMNS')) return false
         const g = plan.get(title)!
+        if (g.object) return false
         if (dimension === 'ROWS') g.rowCount += length
         else g.columnCount += length
         const next = { ...g }
@@ -197,6 +200,7 @@ export function fakeGoogle(seed: Portfolio) {
         const title = titleOf(start?.sheetId)
         if (title === undefined || fields !== 'userEnteredValue' || !Array.isArray(rows)) return false
         const g = plan.get(title)!
+        if (g.object) return false
         const top = start.rowIndex ?? 0
         const left = start.columnIndex ?? 0
         const width = Math.max(0, ...rows.map((row: { values?: unknown[] }) => row.values?.length ?? 0))
@@ -262,8 +266,9 @@ export function fakeGoogle(seed: Portfolio) {
     if (kind === 'sheets') {
       return respond(200, {
         sheets: titles().map((title) => {
-          const { sheetId, hidden, rowCount, columnCount } = grid(title)!
-          return { properties: { sheetId, title, ...(hidden ? { hidden } : {}), gridProperties: { rowCount, columnCount } } }
+          const { sheetId, hidden, rowCount, columnCount, object } = grid(title)!
+          const size = object ? {} : { gridProperties: { rowCount, columnCount } }
+          return { properties: { sheetId, title, ...(hidden ? { hidden } : {}), ...size } }
         }),
       })
     }
@@ -328,6 +333,11 @@ export function fakeGoogle(seed: Portfolio) {
     written: () => [...log],
     rows: (tab: Tab) => trim(sheet[tab]),
     grid,
+    /** 차트만 있는 탭을 더한다(사용자가 차트를 탭으로 옮긴 것). */
+    addObjectSheet(title: string) {
+      tabs[title] = []
+      grid(title)!.object = true
+    },
     /** 숨긴 탭의 제목 */
     hiddenTabs: () => titles().filter((title) => grid(title)!.hidden),
     added: () => added,

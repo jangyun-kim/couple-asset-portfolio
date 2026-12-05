@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import { cache } from '../../../src/data/cache'
 import { DEMO } from '../../../src/data/demoData'
 import { findSheetIssues, TABS, toRows } from '../../../src/data/google/schema'
+import { createGoogleApi } from '../../../src/data/google/api'
 import { createSheetsRepository } from '../../../src/data/google/sheetsRepository'
 import { AuthRequiredError, BusyError, PermissionError, RequestError, SheetAccessError, SheetDataError } from '../../../src/data/repository'
 import { RuleError } from '../../../src/domain/mutations'
@@ -766,5 +767,47 @@ describe('saving under a sheet lock', () => {
     await expect(repo.apply({ type: 'saveAsset', asset: NEW })).rejects.toBeInstanceOf(RequestError)
     expect(google.written()).toEqual([])
     expect(google.lock()).toBeUndefined()
+  })
+})
+
+describe('a sheet with a chart moved to its own tab', () => {
+  it('saves normally', async () => {
+    const { google, repo } = setup()
+    google.addObjectSheet('차트')
+    await repo.apply({ type: 'saveAsset', asset: NEW })
+    expect(google.written()).toEqual(['assets'])
+    expect(google.lock()).toBeUndefined()
+    expect(google.sheet['차트' as 'assets']).toEqual([])
+  })
+
+  it.each([
+    [61_000, true],
+    [59_000, false],
+  ])('handles a lock left %sms ago', async (age, stale) => {
+    const { google, repo } = setup()
+    google.addObjectSheet('차트')
+    google.sheet[LOCK] = [[1_000_000 - age]]
+    const result = repo.apply({ type: 'saveAsset', asset: NEW })
+    if (stale) {
+      await result
+      expect(ids(google.rows('assets'))).toContain(NEW.id)
+      expect(google.lock()).toBeUndefined()
+    } else {
+      await expect(result).rejects.toBeInstanceOf(BusyError)
+      expect(google.written()).toEqual([])
+    }
+  })
+
+  it('still refuses to write a tab whose grid size is unknown', async () => {
+    const { google, repo } = setup()
+    google.grid('assets')!.object = true
+    await expect(repo.apply({ type: 'saveAsset', asset: NEW })).rejects.toBeInstanceOf(SheetDataError)
+    untouched(google)
+  })
+
+  it('still refuses a response with a broken grid size', async () => {
+    const body = { sheets: [{ properties: { sheetId: 1, title: 'assets', gridProperties: { rowCount: 'x', columnCount: 26 } } }] }
+    const api = createGoogleApi(SHEET_ID, fakeTokens(), (async () => new Response(JSON.stringify(body))) as typeof fetch)
+    await expect(api.sheets()).rejects.toBeInstanceOf(RequestError)
   })
 })
