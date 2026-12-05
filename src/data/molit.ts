@@ -1,10 +1,10 @@
 /**
- * 국토교통부 아파트 매매 실거래가. 브라우저가 직접 부르고, 시·군·구 코드와 계약 월, 인증키만 보낸다.
+ * 국토교통부 아파트 매매·전월세 실거래가. 브라우저가 직접 부르고, 시·군·구 코드와 계약 월, 인증키만 보낸다.
  * 인증키가 든 요청 주소는 오류에도 보관본에도 남기지 않는다.
  */
-import type { Deal } from '../domain/trade'
+import type { Deal, RentDeal } from '../domain/trade'
 
-const ENDPOINT = 'https://apis.data.go.kr/1613000/RTMSDataSvcAptTrade/getRTMSDataSvcAptTrade'
+const SERVICE = 'https://apis.data.go.kr/1613000/'
 const PAGE = 1000
 const MAX_PAGES = 20
 /** 동시에 부르는 수 */
@@ -24,20 +24,22 @@ export const TRADE_QUOTA = '오늘 조회 한도를 다 썼어요.'
 
 export class TradeError extends Error {}
 
-export interface TradeMonths {
-  deals: Deal[]
+export interface TradeMonths<D = Deal> {
+  deals: D[]
   /** 가장 오래된 응답을 받은 시각 */
   fetchedAt: number
 }
 
 export interface TradeSource {
-  /** months는 YYYYMM, thisMonth는 오늘의 YYYYMM */
+  /** 매매. months는 YYYYMM, thisMonth는 오늘의 YYYYMM */
   months(sgg: string, months: readonly string[], thisMonth: string): Promise<TradeMonths>
+  /** 전월세 */
+  rents(sgg: string, months: readonly string[], thisMonth: string): Promise<TradeMonths<RentDeal>>
 }
 
-interface Kept {
+interface Kept<D = unknown> {
   at: number
-  deals: Deal[]
+  deals: D[]
 }
 
 /** 지울 때마다 늘어난다. 지우기 전에 시작한 조회의 답은 보관하지 않는다. */
@@ -62,8 +64,20 @@ function clearKept() {
 const DIRECT = 1
 const CANCELLED = 2
 
+/** 서비스마다 다른 것 */
+interface Service<D> {
+  path: string
+  /** 보관본 이름의 앞부분 */
+  prefix: string
+  parse(node: Element): D | null
+  /** 보관할 글. 오래된 것부터 지우므로 `{"at":시각`으로 시작한다. */
+  pack(kept: Kept<D>): string
+  /** 모양이 다르면 null이거나 던진다. */
+  unpack(value: unknown): D[] | null
+}
+
 /** 자리를 덜 차지하게 거래를 값의 배열로 담는다. */
-const pack = ({ at, deals }: Kept) =>
+const packSales = ({ at, deals }: Kept<Deal>) =>
   JSON.stringify({
     at,
     rows: deals.map((d) => [d.dong, d.apt, d.area, d.floor, d.price, d.date, (d.direct ? DIRECT : 0) | (d.cancelled ? CANCELLED : 0)]),
@@ -71,30 +85,68 @@ const pack = ({ at, deals }: Kept) =>
 
 type Packed = [string, string, number, number | null, number, string, number]
 
-function read(name: string): Kept | null {
-  try {
-    const value = JSON.parse(localStorage.getItem(name) ?? 'null') as { at?: unknown; rows?: unknown } | null
-    if (!value || typeof value.at !== 'number' || !Array.isArray(value.rows)) return null
-    const deals = (value.rows as Packed[]).map(([dong, apt, area, floor, price, date, flags]) => ({
+function unpackSales(value: unknown): Deal[] | null {
+  const { rows } = value as { rows?: unknown }
+  if (!Array.isArray(rows)) return null
+  return (rows as Packed[]).map(([dong, apt, area, floor, price, date, flags]) => ({
+    dong,
+    apt,
+    area,
+    floor,
+    price,
+    date,
+    direct: (flags & DIRECT) !== 0,
+    cancelled: (flags & CANCELLED) !== 0,
+  }))
+}
+
+const CONTRACTS: readonly RentDeal['contract'][] = ['', 'new', 'renewal']
+
+type PackedRent = [number, number, number | null, number, number, string, number]
+
+/** 전월세는 거래가 많아 단지 이름을 한 번만 담고, 금액은 만원으로 담는다. */
+function packRents({ at, deals }: Kept<RentDeal>) {
+  const names = new Map<string, number>()
+  const rows = deals.map((d): PackedRent => {
+    const id = JSON.stringify([d.dong, d.apt])
+    const name = names.get(id) ?? names.set(id, names.size).get(id)!
+    return [name, d.area, d.floor, d.deposit / 10_000, d.monthly / 10_000, d.date.slice(2).replaceAll('-', ''), CONTRACTS.indexOf(d.contract)]
+  })
+  return JSON.stringify({ at, names: [...names.keys()].map((id) => JSON.parse(id) as unknown), rows })
+}
+
+function unpackRents(value: unknown): RentDeal[] | null {
+  const { names, rows } = value as { names?: unknown; rows?: unknown }
+  if (!Array.isArray(names) || !Array.isArray(rows)) return null
+  return (rows as PackedRent[]).map(([name, area, floor, deposit, monthly, date, contract]) => {
+    const [dong, apt] = (names as [string, string][])[name]!
+    return {
       dong,
       apt,
       area,
       floor,
-      price,
-      date,
-      direct: (flags & DIRECT) !== 0,
-      cancelled: (flags & CANCELLED) !== 0,
-    }))
-    return { at: value.at, deals }
+      deposit: deposit * 10_000,
+      monthly: monthly * 10_000,
+      date: `20${date.slice(0, 2)}-${date.slice(2, 4)}-${date.slice(4)}`,
+      contract: CONTRACTS[contract]!,
+    }
+  })
+}
+
+function read<D>(name: string, service: Service<D>): Kept<D> | null {
+  try {
+    const value = JSON.parse(localStorage.getItem(name) ?? 'null') as { at?: unknown } | null
+    if (!value || typeof value.at !== 'number') return null
+    const deals = service.unpack(value)
+    return deals && { at: value.at, deals }
   } catch {
     return null
   }
 }
 
 /** 새 보관본의 자리를 먼저 만들고 쓴다. 많이 쌓이면 오래된 것부터 지워 앱의 다른 저장 공간을 남긴다. */
-function keep(name: string, value: Kept) {
+function keep(name: string, text: string) {
   try {
-    const text = pack(value)
     localStorage.removeItem(name)
     const others = keptNames()
       .map((k) => {
@@ -119,24 +171,61 @@ function keep(name: string, value: Kept) {
 
 const monthIndex = (ym: string) => Number(ym.slice(0, 4)) * 12 + Number(ym.slice(4))
 
-function parseDeal(node: Element): Deal | null {
-  const text = (tag: string) => node.getElementsByTagName(tag)[0]?.textContent?.trim() ?? ''
-  const price = Number(text('dealAmount').replaceAll(',', '')) * 10_000
+const reader = (node: Element) => (tag: string) => node.getElementsByTagName(tag)[0]?.textContent?.trim() ?? ''
+
+/** 만원 글을 원으로. 비었으면 NaN. */
+const won = (text: string) => (text ? Number(text.replaceAll(',', '')) * 10_000 : NaN)
+
+/** 두 서비스에 공통인 값. 모자라면 null. */
+function parsePlace(text: (tag: string) => string) {
   const area = Number(text('excluUseAr'))
   const [year, month, day] = [text('dealYear'), text('dealMonth'), text('dealDay')]
   const apt = text('aptNm')
-  if (!apt || !(price > 0) || !(area > 0) || !year || !month || !day) return null
+  if (!apt || !(area > 0) || !year || !month || !day) return null
   const floor = text('floor')
   return {
     dong: text('umdNm'),
     apt,
     area,
     floor: floor && Number.isFinite(Number(floor)) ? Number(floor) : null,
-    price,
     date: `${year}-${month.padStart(2, '0')}-${day.padStart(2, '0')}`,
-    direct: text('dealingGbn') === '직거래',
-    cancelled: text('cdealType') !== '',
   }
+}
+
+function parseSale(node: Element): Deal | null {
+  const text = reader(node)
+  const place = parsePlace(text)
+  const price = won(text('dealAmount'))
+  if (!place || !(price > 0)) return null
+  return { ...place, price, direct: text('dealingGbn') === '직거래', cancelled: text('cdealType') !== '' }
+}
+
+const CONTRACT_MARKS: Record<string, RentDeal['contract']> = { 신규: 'new', 갱신: 'renewal' }
+
+function parseRent(node: Element): RentDeal | null {
+  const text = reader(node)
+  const place = parsePlace(text)
+  const deposit = won(text('deposit'))
+  const monthly = won(text('monthlyRent') || '0')
+  if (!place || !(deposit >= 0) || !(monthly >= 0) || deposit + monthly === 0) return null
+  return { ...place, deposit, monthly, contract: CONTRACT_MARKS[text('contractType')] ?? '' }
+}
+
+const SALES: Service<Deal> = {
+  path: 'RTMSDataSvcAptTrade/getRTMSDataSvcAptTrade',
+  prefix: PREFIX,
+  parse: parseSale,
+  pack: packSales,
+  unpack: unpackSales,
+}
+
+/** 보관본 이름이 PREFIX로 시작해 지우기와 크기 제한에 함께 든다. */
+const RENTS: Service<RentDeal> = {
+  path: 'RTMSDataSvcAptRent/getRTMSDataSvcAptRent',
+  prefix: `${PREFIX}rent.`,
+  parse: parseRent,
+  pack: packRents,
+  unpack: unpackRents,
 }
 
 export function createTradeSource({
@@ -163,11 +252,11 @@ export function createTradeSource({
     }
   }
 
-  async function page(sgg: string, month: string, number: number) {
+  async function page<D>(service: Service<D>, sgg: string, month: string, number: number) {
     const params = new URLSearchParams({ serviceKey: key!, LAWD_CD: sgg, DEAL_YMD: month, numOfRows: String(PAGE), pageNo: String(number) })
     let body: string
     try {
-      body = await slot(async () => (await fetchFn(`${ENDPOINT}?${params}`)).text())
+      body = await slot(async () => (await fetchFn(`${SERVICE}${service.path}?${params}`)).text())
     } catch {
       throw new TradeError(TRADE_FAILED)
     }
@@ -176,32 +265,32 @@ export function createTradeSource({
     if (value('returnReasonCode') === '22') throw new TradeError(TRADE_QUOTA)
     const total = Number(value('totalCount'))
     if (!/^0+$/.test(value('resultCode') ?? '') || !Number.isFinite(total)) throw new TradeError(TRADE_FAILED)
-    return { total, deals: Array.from(doc.getElementsByTagName('item'), parseDeal).filter((d) => d !== null) }
+    return { total, deals: Array.from(doc.getElementsByTagName('item'), service.parse).filter((d) => d !== null) }
   }
 
-  async function download(sgg: string, month: string): Promise<Deal[]> {
-    const first = await page(sgg, month, 1)
+  async function download<D>(service: Service<D>, sgg: string, month: string): Promise<D[]> {
+    const first = await page(service, sgg, month, 1)
     const deals = first.deals
     const pages = Math.min(Math.ceil(first.total / PAGE), MAX_PAGES)
-    for (let number = 2; number <= pages; number++) deals.push(...(await page(sgg, month, number)).deals)
+    for (let number = 2; number <= pages; number++) deals.push(...(await page(service, sgg, month, number)).deals)
     return deals
   }
 
   const pending = new Map<string, Promise<Kept>>()
 
-  function one(sgg: string, month: string, thisMonth: string): Promise<Kept> {
-    const name = `${PREFIX}${sgg}.${month}`
-    const kept = read(name)
+  function one<D>(service: Service<D>, sgg: string, month: string, thisMonth: string): Promise<Kept<D>> {
+    const name = `${service.prefix}${sgg}.${month}`
+    const kept = read(name, service)
     const fresh = monthIndex(thisMonth) - monthIndex(month) < RECENT_MONTHS ? FRESH_RECENT : FRESH_OLD
     const age = kept ? now() - kept.at : Infinity
     if (kept && age >= 0 && age < fresh) return Promise.resolve(kept)
-    let job = pending.get(name)
+    let job = pending.get(name) as Promise<Kept<D>> | undefined
     if (!job) {
       const since = epoch
-      job = download(sgg, month)
+      job = download(service, sgg, month)
         .then((deals) => {
           const value = { at: now(), deals }
-          if (since === epoch) keep(name, value)
+          if (since === epoch) keep(name, service.pack(value))
           return value
         })
         .catch((error: unknown) => {
@@ -214,10 +303,13 @@ export function createTradeSource({
     return job
   }
 
+  async function gather<D>(service: Service<D>, sgg: string, months: readonly string[], thisMonth: string): Promise<TradeMonths<D>> {
+    const answers = await Promise.all(months.map((month) => one(service, sgg, month, thisMonth)))
+    return { deals: answers.flatMap((a) => a.deals), fetchedAt: Math.min(...answers.map((a) => a.at)) }
+  }
+
   return {
-    async months(sgg, months, thisMonth) {
-      const answers = await Promise.all(months.map((month) => one(sgg, month, thisMonth)))
-      return { deals: answers.flatMap((a) => a.deals), fetchedAt: Math.min(...answers.map((a) => a.at)) }
-    },
+    months: (sgg, months, thisMonth) => gather(SALES, sgg, months, thisMonth),
+    rents: (sgg, months, thisMonth) => gather(RENTS, sgg, months, thisMonth),
   }
 }

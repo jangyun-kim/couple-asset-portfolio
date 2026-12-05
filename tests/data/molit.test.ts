@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { clearTrades, createTradeSource, TradeError } from '../../src/data/molit'
-import { fakeMolit, item } from './fakeMolit'
+import { fakeMolit, item, rentItem } from './fakeMolit'
 
 const KEY = 'test-key+/='
 let now = 1_000_000
@@ -154,5 +154,47 @@ describe('room taken on the device', () => {
     await trades.months('11110', ['202610'], '202612')
     spy.mockRestore()
     expect(kept()).toEqual([])
+  })
+})
+
+describe('rent deals', () => {
+  const one = fakeMolit({}, { '202611': [rentItem({ deposit: '90,000', monthlyRent: '1,200', contractType: '갱신', floor: '7', dealDay: '7' })] })
+
+  it('reads deposit, monthly rent and the contract mark', async () => {
+    const { deals } = await source(one).rents('11110', ['202611'], '202612')
+    expect(deals).toEqual([
+      { dong: '예시동', apt: '예시단지', area: 84.8, floor: 7, deposit: 900_000_000, monthly: 12_000_000, date: '2026-11-07', contract: 'renewal' },
+    ])
+    const url = new URL(one.calls[0]!)
+    expect(url.pathname).toBe('/1613000/RTMSDataSvcAptRent/getRTMSDataSvcAptRent')
+  })
+
+  it('skips a row without a deposit and keeps an unknown mark as unmarked', async () => {
+    const molit = fakeMolit({}, { '202611': [rentItem({ deposit: ' ' }), rentItem({ contractType: ' ', deposit: '0', monthlyRent: '100' })] })
+    const { deals } = await source(molit).rents('11110', ['202611'], '202612')
+    expect(deals).toMatchObject([{ deposit: 0, monthly: 1_000_000, contract: '' }])
+  })
+
+  it('keeps rents apart from sales, compactly, and reads them back whole', async () => {
+    const rows = Array.from({ length: 2000 }, (_, i) => rentItem({ aptNm: `긴이름의예시단지${i % 40}`, contractType: i % 2 ? '갱신' : '' }))
+    const molit = fakeMolit({ '202611': [item({})] }, { '202611': rows })
+    const trades = source(molit)
+    await trades.months('11110', ['202611'], '202612')
+    const first = await trades.rents('11110', ['202611'], '202612')
+    const size = localStorage.getItem('fund.trade.rent.11110.202611')!.length
+    expect(size).toBeLessThan(2000 * 40)
+    const calls = molit.calls.length
+    expect((await trades.rents('11110', ['202611'], '202612')).deals).toEqual(first.deals)
+    expect((await trades.months('11110', ['202611'], '202612')).deals).toHaveLength(1)
+    expect(molit.calls).toHaveLength(calls)
+    clearTrades()
+    expect(Object.keys(localStorage).filter((k) => k.startsWith('fund.trade.'))).toEqual([])
+  })
+
+  it('fails on its own while sales still work', async () => {
+    const molit = fakeMolit({ '202611': [item({})] })
+    molit.rentFail = true
+    await expect(source(molit).rents('11110', ['202611'], '202612')).rejects.toThrow('실거래가를 불러오지 못했어요.')
+    expect((await source(molit).months('11110', ['202611'], '202612')).deals).toHaveLength(1)
   })
 })

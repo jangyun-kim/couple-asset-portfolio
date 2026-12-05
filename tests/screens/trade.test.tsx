@@ -160,6 +160,7 @@ describe('linking an apartment', () => {
     const deal = (apt: string): Deal => ({ dong: '예시동', apt, area: 84, floor: 1, price: 1, date: '2026-11-01', direct: false, cancelled: false })
     const slow: TradeSource = {
       months: (sgg) => new Promise((resolve) => (answers[sgg] = (apt) => resolve({ deals: [deal(apt)], fetchedAt: 0 }))),
+      rents: () => new Promise(() => {}),
     }
     await open(slow, withHome(home()))
     await openForm()
@@ -178,6 +179,7 @@ describe('linking an apartment', () => {
         if (fail) throw new TradeError('실거래가를 불러오지 못했어요.')
         return { deals: [], fetchedAt: 0 }
       },
+      rents: async () => ({ deals: [], fetchedAt: 0 }),
     }
     await open(flaky, withHome(home()))
     await openForm()
