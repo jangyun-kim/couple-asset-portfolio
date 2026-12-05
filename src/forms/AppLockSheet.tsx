@@ -30,12 +30,14 @@ export function AppLockSheet({ onClose }: { onClose(): void }) {
     if (first !== second) return setStep({ name: 'new', mismatch: true })
     setSaving(true)
     const saved = await appLock.set(second)
-    toast(saved ? (wasOn ? '비밀번호를 바꿨어요' : '앱 잠금을 켰어요') : '이 기기에는 저장할 수 없어 잠금을 켜지 못했어요.')
+    if (wasOn) toast(saved ? '비밀번호를 바꿨어요' : '이 기기에서는 비밀번호를 바꾸지 못했어요.')
+    else toast(saved ? '앱 잠금을 켰어요' : '이 기기에서는 잠금을 켤 수 없어요.')
     onClose()
   }
 
   return (
-    <Sheet title="앱 잠금" onCancel={onClose}>
+    // 저장하는 동안 닫으면 닫았는데도 잠금이 켜지므로 끝날 때까지 둔다.
+    <Sheet title="앱 잠금" onCancel={() => void (saving || onClose())}>
       {!wasOn && (
         <p className="mu hint">
           이 기기에서 앱을 열 때 6자리 숫자를 입력해요. Safari에서 새로 로그인하거나 Google 드라이브에서 시트를 여는 것은 막지

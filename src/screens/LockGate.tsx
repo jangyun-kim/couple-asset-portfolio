@@ -1,13 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { appLock } from '../state/appLock'
+import { veil } from '../ui/veil'
 import { PinPad, useLockCheck } from './PinPad'
 
 /** 뒤에 갔다가 이보다 오래 지나 돌아오면 잠근다. 로그인 창이나 공유를 다녀오는 동안은 잠기지 않는다. */
 export const LOCK_AFTER_MS = 60_000
-
-/** 화면의 모든 것(body로 포털한 창과 알림 포함)을 가린다. 상태는 그대로 남는다. */
-const veil = (on: boolean) => document.body.classList.toggle('veiled', on)
 
 /** 앱 잠금을 켠 기기에서, 새로 열 때와 오래 자리를 비운 뒤에 비밀번호를 받는다. */
 export function LockGate({ onReset, children }: { onReset(): void; children: ReactNode }) {
@@ -16,9 +14,10 @@ export function LockGate({ onReset, children }: { onReset(): void; children: Rea
 
   useLayoutEffect(() => {
     isLocked.current = locked
-    veil(locked)
+    // 확인이 끝나기 전에 앱이 뒤로 갔으면 풀려도 돌아올 때까지 가려 둔다.
+    veil(locked || (document.visibilityState === 'hidden' && appLock.state() !== 'off'))
     if (locked) (document.activeElement as HTMLElement | null)?.blur()
-    return () => void veil(false)
+    return () => veil(false)
   }, [locked])
 
   useEffect(() => {

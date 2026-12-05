@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { appLock } from '../state/appLock'
+import { isVeiled } from '../ui/veil'
 
 export const PIN_LENGTH = 6
 
@@ -29,6 +30,26 @@ export function PinPad({ title, error, disabled = false, onDone }: PinPadProps) 
     onDone(next)
   }
 
+  const erase = () => set(pin.current.slice(0, -1))
+
+  const root = useRef<HTMLDivElement>(null)
+  const typed = useRef<(e: KeyboardEvent) => void>(undefined)
+  typed.current = (e) => {
+    if (disabled || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return
+    // 잠금 화면에 가려진 숫자판은 받지 않는다.
+    if (isVeiled() && !root.current?.closest('.lockscreen')) return
+    if (/^\d$/.test(e.key)) press(e.key)
+    else if (e.key === 'Backspace') erase()
+    else return
+    e.preventDefault()
+  }
+
+  useEffect(() => {
+    const listen = (e: KeyboardEvent) => typed.current?.(e)
+    window.addEventListener('keydown', listen)
+    return () => window.removeEventListener('keydown', listen)
+  }, [])
+
   const key = (digit: string) => (
     <button type="button" key={digit} disabled={disabled} onClick={() => press(digit)}>
       {digit}
@@ -36,7 +57,7 @@ export function PinPad({ title, error, disabled = false, onDone }: PinPadProps) 
   )
 
   return (
-    <div className="pin">
+    <div className="pin" ref={root}>
       <p className="pintitle">{title}</p>
       <div className="dots" role="img" aria-label={`${length}자리 입력`}>
         {Array.from({ length: PIN_LENGTH }, (_, i) => (
@@ -54,7 +75,7 @@ export function PinPad({ title, error, disabled = false, onDone }: PinPadProps) 
         {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map(key)}
         <span />
         {key('0')}
-        <button type="button" className="erase" disabled={disabled} onClick={() => set(pin.current.slice(0, -1))}>
+        <button type="button" className="erase" disabled={disabled} onClick={erase}>
           지우기
         </button>
       </div>
@@ -83,6 +104,8 @@ export function useLockCheck(onOk: () => void) {
     const left = appLock.waitMs()
     setWait(left)
     if (result === 'ok') return onOk()
+    // 다른 탭에서 잠금을 지웠으면 확인할 것이 없다.
+    if (result === 'unavailable' && appLock.state() === 'off') return onOk()
     // 기다려야 하면 남은 시간이 대신 보이고, 다 기다리면 안내를 남기지 않는다.
     if (result === 'wrong' && left === 0) setFailure('비밀번호가 맞지 않아요.')
     if (result === 'unavailable') setFailure('이 기기에서는 비밀번호를 확인할 수 없어요.')
