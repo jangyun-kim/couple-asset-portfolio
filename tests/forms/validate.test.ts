@@ -8,6 +8,7 @@ import {
   emptyGoal,
   emptySchedule,
   goalDraftOf,
+  moveIn,
   priced,
   repriced,
   validateAsset,
@@ -227,5 +228,40 @@ describe('pasted ticker', () => {
   it('is saved without its prefix', () => {
     const result = validateAsset({ ...emptyDraft('a', 'stock', 'o'), ticker: 'krx:005930', quantity: '1', avgPrice: '1' })
     expect(result).toMatchObject({ ok: true, asset: { ticker: '005930' } })
+  })
+})
+
+describe('home contracts', () => {
+  const lease = (fields: Partial<AssetDraft> = {}) => draft('jeonse', { amount: '10,000', maturity: '2027-05-05', ...fields })
+
+  it('keeps rent only for a monthly contract and links a trade only for an apartment', () => {
+    const trade = { sgg: '11110', dong: '', apt: '예시', area: 84 }
+    expect(saved(lease({ monthly: '50', trade }))).toMatchObject({ home: { housing: '아파트' }, trade })
+    expect(saved(lease({ monthly: '50' }))).not.toHaveProperty('home.monthly')
+    expect(saved(lease({ housing: '빌라', trade }))).not.toHaveProperty('trade')
+  })
+
+  it('rejects broken values', () => {
+    expect(errors(lease({ deal: 'monthly', kind: '월세보증금', monthly: '-1' }))).toEqual(['monthly'])
+    expect(errors(lease({ signed: '2026-02-30' }))).toEqual(['signed'])
+    expect(errors(draft('realestate', { deal: 'presale', price: '0', amount: '', expected: 'x' }))).toEqual(['amount', 'expected', 'price'])
+  })
+
+  it('reads a stored contract back into the same item', () => {
+    const items: Asset[] = [
+      { id: 'a', ownerId: 'o', name: '이름', memo: '', category: 'jeonse', kind: '월세보증금', amount: 10_000_000, maturity: '2027-05-05', home: { housing: '빌라', monthly: 650_000, signed: '2026-01-02' } },
+      { id: 'b', ownerId: 'o', name: '이름', memo: '', category: 'realestate', kind: '아파트', amount: 70_000_000, maturity: '2028-06-01', home: { presale: { price: 700_000_000, expected: 800_000_000 } } },
+      { id: 'c', ownerId: 'o', name: '이름', memo: '', category: 'realestate', kind: '아파트', amount: 700_000_000, principal: 600_000_000, home: { signed: '2026-01-02' } },
+    ]
+    for (const item of items) expect(saved(draftOf(item))).toStrictEqual(item)
+  })
+
+  it('fills a purchase from a presale on moving in', () => {
+    const before = draftOf({ id: 'b', ownerId: 'o', name: '이름', memo: '', category: 'realestate', kind: '아파트', amount: 70_000_000, maturity: '2028-06-01', home: { presale: { price: 700_000_000 } } })
+    const result = saved(moveIn(before, '2028-06-02'))
+    expect(result).toMatchObject({ id: 'b', amount: 700_000_000, principal: 700_000_000, home: { signed: '2028-06-02' } })
+    expect(result).not.toHaveProperty('maturity')
+    expect(result).not.toHaveProperty('home.presale')
+    expect(moveIn({ ...before, expected: '80,000' }, '2028-06-02').amount).toBe('80,000')
   })
 })

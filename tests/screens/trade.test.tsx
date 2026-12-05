@@ -11,7 +11,7 @@ import { FormHost } from '../../src/forms/FormHost'
 import { StoreProvider } from '../../src/state/store'
 import { TradeContext } from '../../src/state/trade'
 import { ToastProvider } from '../../src/ui/Toast'
-import { fakeMolit, item } from '../data/fakeMolit'
+import { fakeMolit, item, rentItem } from '../data/fakeMolit'
 import { click, demo, dialog, main, openCategory, pick, type, viewer } from './helpers'
 import { render } from '@testing-library/react'
 
@@ -22,7 +22,7 @@ const withHome = (asset: Asset) => demo({ assets: [asset] })
 
 beforeEach(() => localStorage.clear())
 
-async function open(source: TradeSource | null, repository: Repository) {
+async function open(source: TradeSource | null, repository: Repository, screenName = '부동산') {
   render(
     <ToastProvider>
       <TradeContext.Provider value={source}>
@@ -35,7 +35,7 @@ async function open(source: TradeSource | null, repository: Repository) {
     </ToastProvider>,
   )
   await screen.findByRole('heading', { name: '우리 자산' })
-  await openCategory('부동산')
+  await openCategory(screenName)
 }
 
 const source = (molit: ReturnType<typeof fakeMolit>) => createTradeSource({ key: 'test', fetchFn: molit.fetch })!
@@ -95,6 +95,31 @@ describe('trade card', () => {
   ] as const)('is absent %s', async (_, trades, asset) => {
     await open(trades, withHome(asset))
     expect(screen.queryByRole('region', { name: /전용/ })).toBeNull()
+  })
+})
+
+describe('linking from a lease', () => {
+  const lease = () => demo({ assets: [home({ category: 'jeonse', kind: '전세보증금', maturity: '2027-05-05', home: { housing: '아파트' } } as Partial<Asset>)] })
+
+  async function listed(molit: ReturnType<typeof fakeMolit>) {
+    await open(source(molit), lease(), '전세자금')
+    await openForm()
+    await click('실거래가 연결(선택)')
+    await pick('시·도', '서울특별시')
+    await pick('시·군·구', '송파구')
+  }
+
+  it('lists the complexes that were rented, even without a sale', async () => {
+    await listed(fakeMolit({}, { '202611': [rentItem({ aptNm: '임대단지' })] }))
+    expect(await screen.findByRole('button', { name: /임대단지/ })).toBeInTheDocument()
+  })
+
+  it('falls back to the sale list when rents cannot be read', async () => {
+    const molit = fakeMolit({ '202611': [item({})] })
+    molit.rentFail = true
+    await listed(molit)
+    expect(await screen.findByRole('button', { name: /예시단지/ })).toBeInTheDocument()
+    expect(dialog()).toHaveTextContent('전월세 목록을 불러오지 못해 매매 거래의 단지를 보여드려요.')
   })
 })
 

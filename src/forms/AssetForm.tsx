@@ -1,5 +1,6 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { cleanTickerInput, findTicker, type TickerEntry } from '../data/tickers'
+import { DEAL_LABEL, type DealType } from '../domain/home'
 import { editMark, type Mutation } from '../domain/mutations'
 import { KINDS } from '../domain/types'
 import { displayName } from '../domain/valuation'
@@ -13,18 +14,27 @@ import { useToast } from '../ui/Toast'
 import { QuoteCheck, TickerSearch } from './TickerSearch'
 import { TradePicker } from './TradePicker'
 import {
+  emptyDraft,
+  isHousing,
   kindOfMarket,
   marketOf,
   priced,
   repriced,
+  switchDeal,
   validateAsset,
   type AssetDraft,
   type DraftErrors,
   type FormKind,
+  type Shelf,
   type TextField,
 } from './validate'
 
-const KIND_OPTIONS = (Object.keys(META) as Kind[]).map((kind) => [kind, META[kind].label] as const)
+/** 전세자금과 부동산은 `부동산` 하나로 고르고, 거래 형태가 저장 분류를 정한다. */
+const KIND_OPTIONS = (Object.keys(META) as Kind[])
+  .filter((kind) => kind !== 'jeonse')
+  .map((kind) => [kind, META[kind].label] as const)
+
+const DEAL_OPTIONS = (Object.keys(DEAL_LABEL) as DealType[]).map((deal) => [deal, DEAL_LABEL[deal]] as const)
 
 const EVALUATED: readonly FormKind[] = ['invest', 'pension']
 
@@ -32,6 +42,8 @@ export type AssetFormProps = {
   /** 창을 열 때의 값. 새 항목의 id도 여기서 정해져 다시 저장해도 늘어나지 않는다. */
   initial: AssetDraft
   editing: boolean
+  /** 저장된 항목과 다른 값으로 채워 열었다. */
+  changed?: boolean
   onClose(): void
 }
 
@@ -45,7 +57,7 @@ function withTicker(d: AssetDraft, raw: string): AssetDraft {
   return { ...d, ...next, name: filled && ticker !== d.ticker.trim().toUpperCase() ? '' : d.name }
 }
 
-export function AssetForm({ initial, editing, onClose }: AssetFormProps) {
+export function AssetForm({ initial, editing, changed = false, onClose }: AssetFormProps) {
   const { data, mutate, remove, status, nav, go, lookupQuote } = useStore()
   const toast = useToast()
   const [state, setState] = useState(() => priced(initial))
@@ -59,7 +71,13 @@ export function AssetForm({ initial, editing, onClose }: AssetFormProps) {
   const market = marketOf(draft.kind)
   const overseas = market === 'OVERSEAS'
   const currency = overseas ? '$' : '원'
-  const dirty = draft.trade !== initial.trade || (Object.keys(initial) as (keyof AssetDraft)[]).some((key) => draft[key] !== initial[key])
+  const housing = isHousing(category)
+  const lease = category === 'jeonse'
+  /** 전세·월세의 주택 유형은 housing에, 분양·매매는 구분에 둔다. */
+  const homeType = lease ? draft.housing : draft.kind
+  const shelf = useRef<Shelf>({})
+  const dirty =
+    changed || draft.trade !== initial.trade || (Object.keys(initial) as (keyof AssetDraft)[]).some((key) => draft[key] !== initial[key])
 
   const trades = useTrades()
 
@@ -75,14 +93,23 @@ export function AssetForm({ initial, editing, onClose }: AssetFormProps) {
 
   /** 종류가 바뀌면 그 종류에만 있는 값은 비운다. 처음 종류로 돌아오면 처음 값을 되살린다. */
   const changeCategory = (next: FormKind) => {
-    // 드롭다운은 이미 고른 항목을 눌러도 알린다.
-    if (next === category) return
-    const { kind, region, principal, rate, maturity, assetId } = initial
-    const own =
-      next === initial.category
-        ? { kind, region, principal, rate, maturity, assetId }
-        : { kind: KINDS[next][0]!, region: '', principal: '', rate: '', maturity: '', assetId: '' }
-    change((d) => ({ ...d, ...own, category: next }))
+    // 드롭다운은 이미 고른 항목을 눌러도 알린다. 목록의 `부동산`은 전세자금도 가리킨다.
+    if (next === category || (next === 'realestate' && housing)) return
+    // `부동산`을 고르면 처음에 주거였으면 그 항목으로, 아니면 가장 흔한 전세로 시작한다.
+    const target = next !== 'realestate' ? next : isHousing(initial.category) ? initial.category : 'jeonse'
+    const source = target === initial.category ? initial : emptyDraft(initial.id, target, initial.ownerId)
+    const { kind, region, principal, rate, maturity, assetId, deal, monthly, signed, price, expected } = source
+    const own = { kind, region, principal, rate, maturity, assetId, deal, housing: source.housing, monthly, signed, price, expected }
+    shelf.current = {}
+    change((d) => ({ ...d, ...own, category: target }))
+    setErrors({})
+  }
+
+  const changeDeal = (deal: DealType) => {
+    if (deal === draft.deal) return
+    const next = switchDeal(draft, initial, deal, shelf.current)
+    shelf.current = next.shelf
+    change(() => next.draft)
     setErrors({})
   }
 
@@ -101,7 +128,9 @@ export function AssetForm({ initial, editing, onClose }: AssetFormProps) {
     toast('저장했습니다')
     // 홈이나 다른 종류 화면에서 추가하면 그 종류의 화면을 보여준다. 그 밖에서는 보던 화면에 머문다.
     const browsing = nav.name === 'home' || (nav.name === 'category' && nav.category !== category)
-    if (!editing && browsing) {
+    // 거래 형태를 바꿔 다른 분류로 옮긴 항목도 옮겨 간 화면에서 보여준다.
+    const moved = editing && nav.name === 'category' && nav.category === initial.category && category !== initial.category
+    if ((!editing && browsing) || moved) {
       go({ name: 'home' })
       go({ name: 'category', category })
     }
@@ -112,8 +141,11 @@ export function AssetForm({ initial, editing, onClose }: AssetFormProps) {
   )
 
   // 목록에 없는 구분(예전의 `주택` 등)으로 저장한 항목은 다른 것을 골랐다가도 되돌릴 수 있다.
-  const stored = category === initial.category ? [initial.kind, draft.kind] : [draft.kind]
-  const kinds = [...new Set([...stored.filter((kind) => !KINDS[category].includes(kind)), ...KINDS[category]])]
+  const list = KINDS[housing ? 'realestate' : category]
+  const first = initial.category === 'jeonse' ? initial.housing : initial.kind
+  const stored = (isHousing(initial.category) ? housing : category === initial.category) ? [first, homeType] : [homeType]
+  const known = [...new Set([...stored.filter((kind) => kind && !list.includes(kind)), ...list])]
+  const kinds = homeType ? known : [['', '고르기'] as const, ...known]
   const owners = data.owners.map((o) => [o.id, o.name] as const)
   const links: (readonly [string, string])[] = [
     ['', '없음'],
@@ -126,16 +158,23 @@ export function AssetForm({ initial, editing, onClose }: AssetFormProps) {
 
   return (
     <Sheet
-      title={editing ? `${META[category].label} 수정` : '자산 추가'}
+      title={editing ? `${housing ? META.realestate.label : META[category].label} 수정` : '자산 추가'}
       onCancel={onClose}
       onSave={save}
       dirty={dirty}
     >
       <div className="list">
-        {!editing && <Dropdown label="종류" value={category} options={KIND_OPTIONS} onChange={changeCategory} />}
-        <Dropdown label="구분" value={draft.kind} options={kinds} onChange={set('kind')} />
+        {!editing && <Dropdown label="종류" value={lease ? 'realestate' : category} options={KIND_OPTIONS} onChange={changeCategory} />}
+        {housing ? (
+          <>
+            <Dropdown label="거래 형태" value={draft.deal || 'jeonse'} options={DEAL_OPTIONS} onChange={changeDeal} />
+            <Dropdown label="주택 유형" value={homeType} options={kinds} onChange={set(lease ? 'housing' : 'kind')} />
+          </>
+        ) : (
+          <Dropdown label="구분" value={draft.kind} options={kinds} onChange={set('kind')} />
+        )}
         {stock && <TickerSearch onPick={pickTicker} />}
-        {category === 'realestate' && field('region', '지역(선택)')}
+        {housing && field('region', '지역(선택)')}
         {field('name', stock ? '종목명(선택)' : '이름')}
         <Dropdown label="명의" value={draft.ownerId} options={owners} onChange={set('ownerId')} />
         {stock ? (
@@ -152,13 +191,29 @@ export function AssetForm({ initial, editing, onClose }: AssetFormProps) {
             {field('maturity', '만기일(선택)', 'date')}
             <Dropdown label="연결 자산(선택)" value={draft.assetId} options={links} onChange={set('assetId')} />
           </>
+        ) : lease ? (
+          <>
+            {field('amount', '보증금(만원)', 'decimal')}
+            {draft.deal === 'monthly' && field('monthly', '월세(만원, 선택)', 'decimal')}
+            {field('signed', '계약일(선택)', 'date')}
+            {field('maturity', '계약 만료일', 'date')}
+          </>
+        ) : draft.deal === 'presale' ? (
+          <>
+            {field('price', '분양가(만원)', 'decimal')}
+            {field('amount', '지금까지 낸 돈(만원)', 'decimal')}
+            {field('expected', '예상 시세(만원, 선택)', 'decimal')}
+            {field('maturity', '입주 예정일(선택)', 'date')}
+          </>
+        ) : category === 'realestate' ? (
+          <>
+            {field('principal', '매입가(만원, 선택)', 'decimal')}
+            {field('signed', '매입일(선택)', 'date')}
+            {field('amount', '현재 평가액(만원)', 'decimal')}
+          </>
         ) : (
           <>
-            {field(
-              'amount',
-              EVALUATED.includes(category) ? '현재 평가금액(만원)' : category === 'realestate' ? '현재 추정 금액(만원)' : '금액(만원)',
-              'decimal',
-            )}
+            {field('amount', EVALUATED.includes(category) ? '현재 평가금액(만원)' : '금액(만원)', 'decimal')}
             {EVALUATED.includes(category) && field('principal', '원금(만원, 선택)', 'decimal')}
             {category === 'savings' && (
               <>
@@ -166,14 +221,13 @@ export function AssetForm({ initial, editing, onClose }: AssetFormProps) {
                 {field('maturity', '만기일(선택)', 'date')}
               </>
             )}
-            {category === 'jeonse' && field('maturity', '계약 만료일', 'date')}
           </>
         )}
         {field('memo', '메모(선택)')}
       </div>
       {(errors.ownerId || errors.kind) && <p className="mu up">{errors.ownerId ?? errors.kind}</p>}
-      {category === 'realestate' && draft.kind === '아파트' && trades && (
-        <TradePicker source={trades} value={draft.trade} onChange={(trade) => change((d) => ({ ...d, trade }))} />
+      {housing && homeType === '아파트' && trades && (
+        <TradePicker source={trades} rent={lease} value={draft.trade} onChange={(trade) => change((d) => ({ ...d, trade }))} />
       )}
       {stock && (
         <>

@@ -2,6 +2,7 @@ import { normalizeTicker } from '../data/google/schema'
 import { cleanTickerInput } from '../data/tickers'
 import { monthNumber, monthNumberOfDate } from '../domain/events'
 import { parseAmount } from '../domain/format'
+import { dealOf, JEONSE_KIND, MONTHLY_KIND, type DealType, type HomeInfo } from '../domain/home'
 import type { TradeLink } from '../domain/trade'
 import {
   KINDS,
@@ -29,6 +30,18 @@ export interface AssetDraft {
   region: string
   /** 실거래가를 볼 단지. 아파트가 아니면 저장하지 않는다. */
   trade?: TradeLink
+  /** 전세·월세·분양·매매. 주거가 아니면 빈 문자열 */
+  deal: DealType | ''
+  /** 전세·월세의 주택 유형. 분양·매매는 kind가 주택 유형이다. */
+  housing: string
+  /** 만원 */
+  monthly: string
+  /** 계약일(매매는 매입일) YYYY-MM-DD */
+  signed: string
+  /** 분양가(만원) */
+  price: string
+  /** 분양의 예상 시세(만원) */
+  expected: string
   memo: string
   ticker: string
   quantity: string
@@ -48,7 +61,7 @@ export interface AssetDraft {
 }
 
 /** 글로 입력받는 칸 */
-export type TextField = Exclude<keyof AssetDraft, 'trade'>
+export type TextField = Exclude<keyof AssetDraft, 'trade' | 'deal'>
 
 export type DraftErrors = Partial<Record<TextField, string>>
 
@@ -95,6 +108,8 @@ export function repriced(state: PricedDraft, next: AssetDraft): PricedDraft {
   return { draft: { ...next, ...state.shelf }, currency, shelf: { avgPrice, manualPrice } }
 }
 
+export const isHousing = (category: FormKind): category is 'jeonse' | 'realestate' => category === 'jeonse' || category === 'realestate'
+
 export function emptyDraft(id: string, category: FormKind, ownerId: string, market?: Market): AssetDraft {
   return {
     id,
@@ -113,6 +128,62 @@ export function emptyDraft(id: string, category: FormKind, ownerId: string, mark
     rate: '',
     maturity: '',
     assetId: '',
+    deal: category === 'jeonse' ? 'jeonse' : category === 'realestate' ? 'sale' : '',
+    housing: category === 'jeonse' ? '아파트' : '',
+    monthly: '',
+    signed: '',
+    price: '',
+    expected: '',
+  }
+}
+
+/** 값의 뜻이 같은 거래 형태끼리. 전세와 월세의 금액은 둘 다 보증금이다. */
+const dealGroup = (deal: DealType | '') => (deal === 'presale' || deal === 'sale' ? deal : 'lease')
+
+const TERMS = ['amount', 'principal', 'maturity', 'signed', 'monthly', 'price', 'expected'] as const
+
+export type Terms = Pick<AssetDraft, (typeof TERMS)[number]>
+
+/** 거래 형태별로 적어 둔 계약 값 */
+export type Shelf = Partial<Record<ReturnType<typeof dealGroup>, Terms>>
+
+const terms = (d: AssetDraft) => Object.fromEntries(TERMS.map((key) => [key, d[key]])) as Terms
+
+const NO_TERMS = Object.fromEntries(TERMS.map((key) => [key, ''])) as Terms
+
+/**
+ * 거래 형태를 바꾼다. 분류와 구분이 따라 바뀌고, 뜻이 다른 금액과 날짜는 옮기지 않는다.
+ * 바꾸기 전의 값은 shelf에 두어 돌아오면 되살리고, 처음 형태로 돌아오면 처음 값을 쓴다.
+ */
+export function switchDeal(draft: AssetDraft, initial: AssetDraft, deal: DealType, shelf: Shelf): { draft: AssetDraft; shelf: Shelf } {
+  const from = dealGroup(draft.deal)
+  const to = dealGroup(deal)
+  const kept: Shelf = from === to ? shelf : { ...shelf, [from]: terms(draft) }
+  const first = isHousing(initial.category) && dealGroup(initial.deal) === to ? terms(initial) : NO_TERMS
+  const values = from === to ? {} : (kept[to] ?? first)
+  const housing = draft.category === 'realestate' ? draft.kind : draft.housing
+  const place =
+    to === 'lease'
+      ? {
+          category: 'jeonse' as const,
+          kind: deal === initial.deal && initial.category === 'jeonse' ? initial.kind : deal === 'monthly' ? MONTHLY_KIND : JEONSE_KIND,
+          housing,
+        }
+      : { category: 'realestate' as const, kind: housing || KINDS.realestate[0]!, housing: '' }
+  return { draft: { ...draft, ...values, ...place, deal }, shelf: kept }
+}
+
+/** 분양의 입주. 매입가는 분양가, 평가액은 예상 시세(없으면 분양가), 매입일은 오늘로 채운다. */
+export function moveIn(draft: AssetDraft, today: string): AssetDraft {
+  return {
+    ...draft,
+    deal: 'sale',
+    principal: draft.price,
+    amount: draft.expected || draft.price,
+    signed: today,
+    maturity: '',
+    price: '',
+    expected: '',
   }
 }
 
@@ -133,7 +204,7 @@ export function draftOf(item: Asset | Loan): AssetDraft {
     ...('category' in item && item.trade ? { trade: item.trade } : {}),
   })
   if ('balance' in item) {
-    return { ...base('loan'), amount: toMan(item.balance), rate: toInput(item.rate), assetId: item.assetId ?? '' }
+    return { ...base('loan'), deal: '', housing: '', amount: toMan(item.balance), rate: toInput(item.rate), assetId: item.assetId ?? '' }
   }
   if (item.category === 'stock') {
     return {
@@ -145,7 +216,19 @@ export function draftOf(item: Asset | Loan): AssetDraft {
       manualPrice: toInput(item.manualPrice),
     }
   }
-  return { ...base(item.category), amount: toMan(item.amount), principal: toMan(item.principal), rate: toInput(item.rate) }
+  const home = item.home
+  return {
+    ...base(item.category),
+    amount: toMan(item.amount),
+    principal: toMan(item.principal),
+    rate: toInput(item.rate),
+    deal: dealOf(item) ?? '',
+    housing: home?.housing ?? '',
+    monthly: toMan(home?.monthly),
+    signed: home?.signed ?? '',
+    price: toMan(home?.presale?.price),
+    expected: toMan(home?.presale?.expected),
+  }
 }
 
 const NOT_NEGATIVE = '0 이상의 숫자를 입력해 주세요'
@@ -212,8 +295,30 @@ export function validateAsset(draft: AssetDraft): Validation {
   }
 
   const amount = read('amount', MAN, false)
-  const linked = draft.category === 'realestate' && draft.kind === '아파트' && draft.trade ? { trade: draft.trade } : {}
-  return done({ ...base, ...placed, ...linked, category: draft.category, amount, ...optional('principal', MAN), ...optional('rate', 1) })
+  const common = { ...base, ...placed, category: draft.category, amount, ...optional('rate', 1) }
+  if (!isHousing(draft.category)) return done({ ...common, ...optional('principal', MAN) })
+
+  const presale = draft.deal === 'presale'
+  const lease = draft.category === 'jeonse'
+  const home: HomeInfo = {}
+  const housing = draft.housing.trim()
+  if (lease && housing) home.housing = housing
+  if (draft.deal === 'monthly' && draft.monthly.trim()) home.monthly = read('monthly', MAN, false)
+  if (presale) {
+    const price = read('price', MAN, true)
+    home.presale = { price, ...(draft.expected.trim() ? { expected: read('expected', MAN, true) } : {}) }
+  } else if (draft.signed.trim()) {
+    if (monthNumberOfDate(draft.signed.trim()) === null) errors.signed = '날짜를 확인해 주세요'
+    else home.signed = draft.signed.trim()
+  }
+  const apartment = (lease ? housing : draft.kind) === '아파트'
+  return done({
+    ...common,
+    // 분양은 낸 돈이 평가액이라 원금을 두면 수익률이 틀리게 나온다.
+    ...(presale ? {} : optional('principal', MAN)),
+    ...(Object.keys(home).length > 0 ? { home } : {}),
+    ...(apartment && draft.trade ? { trade: draft.trade } : {}),
+  })
 }
 
 /** 일정 입력 창의 값 */
