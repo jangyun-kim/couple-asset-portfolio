@@ -12,9 +12,11 @@ function seoulMonth(now: Date): string {
 
 /**
  * 이번 달 월별 기록에 새로 적을 전체 순자산(원 단위 반올림).
- * 평가할 수 없는 항목이 있거나, 합이 유한한 수가 아니거나, 이번 달에 같은 값이 이미 있으면 null.
+ * 자산과 대출이 하나도 없거나, 평가할 수 없는 항목이 있거나, 합이 유한한 수가 아니거나,
+ * 이번 달에 같은 값이 이미 있으면 null.
  */
 export function monthlyRecord(p: Portfolio, now: Date): { month: string; net: number } | null {
+  if (p.assets.length === 0 && p.loans.length === 0) return null
   const { net, unpriced } = summarize(p, 'all')
   const value = finiteOrNull(net)
   if (unpriced.length > 0 || value === null) return null

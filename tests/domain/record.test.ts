@@ -38,6 +38,11 @@ describe('monthlyRecord', () => {
     expect(monthlyRecord({ ...DEMO, snapshots: [{ month: '2026-12', net: 1 }] }, NOW)).toEqual({ month: '2026-12', net: 252_000_000 })
   })
 
+  it('is nothing when there are no assets and no loans at all', () => {
+    expect(monthlyRecord({ ...DEMO, assets: [], loans: [], snapshots: [] }, NOW)).toBeNull()
+    expect(monthlyRecord({ ...DEMO, assets: [cash(0)], loans: [], snapshots: [] }, NOW)).toEqual({ month: '2026-12', net: 0 })
+  })
+
   it.each([
     ['a stock without a price', { ...DEMO, quotes: {} }],
     ['no exchange rate', { ...DEMO, fx: null }],
