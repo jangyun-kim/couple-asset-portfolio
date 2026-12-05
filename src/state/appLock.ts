@@ -59,7 +59,17 @@ async function derive(pin: string, salt: string): Promise<string> {
   return toHex(new Uint8Array(await crypto.subtle.deriveBits(params, key, 256)))
 }
 
-const remaining = (record: Record) => Math.min(Math.max(record.until - Date.now(), 0), MAX_WAIT_MS)
+/** 이만큼 연달아 틀렸을 때 기다려야 하는 시간 */
+const owed = (fails: number) => (fails < FREE ? 0 : Math.min(FIRST_WAIT_MS * 2 ** (fails - FREE), MAX_WAIT_MS))
+
+/** 남은 대기. 기기 시계가 뒤로 가서 남은 시간이 늘었으면 지금부터 원래의 대기만 다시 센다. */
+function remaining(record: Record): number {
+  const left = record.until - Date.now()
+  const most = owed(record.fails)
+  if (left <= most) return Math.max(left, 0)
+  keep({ ...record, until: Date.now() + most })
+  return most
+}
 
 async function verify(pin: string): Promise<CheckResult> {
   const record = parse(stored())
@@ -76,7 +86,7 @@ async function verify(pin: string): Promise<CheckResult> {
     return 'ok'
   }
   const fails = record.fails + 1
-  const wait = fails < FREE ? 0 : Math.min(FIRST_WAIT_MS * 2 ** (fails - FREE), MAX_WAIT_MS)
+  const wait = owed(fails)
   keep({ ...record, fails, until: wait ? Date.now() + wait : 0 })
   return 'wrong'
 }

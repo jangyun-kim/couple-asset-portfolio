@@ -64,11 +64,23 @@ describe('appLock', () => {
     expect(appLock.waitMs()).toBe(0)
   })
 
-  it('never waits longer than five minutes when the clock moves back', async () => {
+  it('starts the owed wait over when the clock moves back, instead of waiting out the difference', async () => {
     await appLock.set(PIN)
     await miss(5)
-    now -= 86_400_000
-    expect(appLock.waitMs()).toBe(300_000)
+    now -= 3_600_000
+    expect(appLock.waitMs()).toBe(30_000)
+    now += 30_000
+    expect(appLock.waitMs()).toBe(0)
+    expect(await appLock.check(PIN)).toBe('ok')
+  })
+
+  it('does the same when the clock moves back and the pin is checked first', async () => {
+    await appLock.set(PIN)
+    await miss(5)
+    now -= 3_600_000
+    expect(await appLock.check(PIN)).toBe('wait')
+    now += 30_000
+    expect(await appLock.check(PIN)).toBe('ok')
   })
 
   it('counts both of two wrong pins entered at once', async () => {
