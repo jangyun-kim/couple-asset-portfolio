@@ -553,3 +553,30 @@ describe('settle after new quote formulas', () => {
     expect(google.writes()).toEqual([])
   })
 })
+
+describe('a sheet made before the email and region columns', () => {
+  function oldSheet() {
+    const context = setup()
+    context.google.sheet.owners = context.google.sheet.owners.map((r) => r.slice(0, 2))
+    context.google.sheet.assets = context.google.sheet.assets.map((r) => r.slice(0, 15))
+    return context
+  }
+
+  it('loads, and gains the header when its tab is saved', async () => {
+    const { google, repo } = oldSheet()
+    await repo.apply({ type: 'saveAsset', asset: { ...NEW, region: '서울' } })
+    expect(google.written()).toEqual(['assets'])
+    expect(google.rows('assets')[0]!.at(-1)).toBe('region')
+    expect((await repo.load()).assets.at(-1)).toMatchObject({ id: 'asset-new', region: '서울' })
+    expect(findSheetIssues(google.sheet)).toEqual([])
+  })
+
+  it('does not overwrite values under the blank header', async () => {
+    const { google, repo } = oldSheet()
+    google.sheet.assets[2]![15] = '메모'
+    const error = await caught(repo.apply({ type: 'saveAsset', asset: NEW }))
+    expect(error).toBeInstanceOf(SheetDataError)
+    expect(error).toMatchObject({ tab: 'assets', row: 3 })
+    expect(google.writes()).toEqual([])
+  })
+})

@@ -6,6 +6,7 @@ export type Scope = 'all' | string
 export interface Owner {
   id: string
   name: string
+  email?: string
 }
 
 export interface BaseAsset {
@@ -16,6 +17,8 @@ export interface BaseAsset {
   kind: string
   /** YYYY-MM-DD */
   maturity?: string
+  /** 부동산의 지역 */
+  region?: string
 }
 
 export interface StockAsset extends BaseAsset {

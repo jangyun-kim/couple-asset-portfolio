@@ -416,3 +416,78 @@ describe('findSheetIssues', () => {
     ])
   })
 })
+
+/** email·region 열이 생기기 전에 만든 시트. 머리글에도 그 열이 없다. */
+function oldLayout(p: Portfolio): SheetRows {
+  const rows = toRows(p)
+  return { ...rows, owners: rows.owners.map((r) => r.slice(0, 2)), assets: rows.assets.map((r) => r.slice(0, 15)) }
+}
+
+describe('optional email and region columns', () => {
+  const filled: Portfolio = {
+    ...FULL,
+    owners: FULL.owners.map((o, i) => (i === 0 ? { ...o, email: 'a@example.com' } : o)),
+    assets: FULL.assets.map((a) => (a.id === 'asset-samsung' || a.id === 'asset-deposit' ? { ...a, region: '서울 마포구' } : a)),
+  }
+
+  it('writes them as the last column of their tabs', () => {
+    const rows = toRows(filled)
+    expect(rows.owners[0]).toEqual(['id', 'name', 'email'])
+    expect(rows.assets[0]).toHaveLength(16)
+    expect(rows.assets[0]!.at(-1)).toBe('region')
+  })
+
+  it('restores email and region, and adds neither when empty', () => {
+    const restored = fromRows(toRows(filled), AT)
+    expect(restored.owners).toStrictEqual(filled.owners)
+    expect(restored.assets).toStrictEqual(fromRows(trimRows(toRows(filled)), AT).assets)
+    expect(restored.assets).toEqual(filled.assets)
+    expect(find(restored.owners, 'owner-me')?.email).toBe('a@example.com')
+    expect(find(restored.assets, 'asset-samsung')?.region).toBe('서울 마포구')
+    expect(find(restored.assets, 'asset-deposit')?.region).toBe('서울 마포구')
+    expect(restored.owners[1]).not.toHaveProperty('email')
+    expect(find(restored.assets, 'asset-gold')).not.toHaveProperty('region')
+    expect(findSheetIssues(toRows(filled))).toEqual([])
+  })
+
+  it.each([
+    ['as written', (rows: SheetRows) => rows],
+    ['with trailing cells omitted', trimRows],
+    ['with blank cells in the new column', (rows: SheetRows) => ({ ...rows, owners: rows.owners!.map((r) => [...r, ' ']), assets: rows.assets!.map((r) => [...r, '']) })],
+  ])('reads the old layout without issues, %s', (_, change) => {
+    const rows = change(oldLayout(FULL))
+    expect(findSheetIssues(rows)).toEqual([])
+    expect(fromRows(rows, AT)).toEqual(fromRows(toRows(FULL), AT))
+  })
+
+  it.each([
+    ['owners', 2, 'email'],
+    ['assets', 15, 'region'],
+  ] as const)('reports values under a blank header of %s and does not take them as %s', (tab, at, column) => {
+    const rows = oldLayout(FULL)
+    const broken = { ...rows, [tab]: rows[tab]!.map((r, i) => (i === 2 ? [...r, '메모'] : r)) }
+    const issues = findSheetIssues(broken)
+    expect(issues.map((i) => ({ tab: i.tab, row: i.row }))).toEqual([{ tab, row: 3 }])
+    expect(broken[tab]![2]![at]).toBe('메모')
+    expect(issues[0]!.reason).toMatch(/[가-힣]/)
+    expect(fromRows(broken, AT)[tab]).toHaveLength(FULL[tab].length)
+    for (const item of fromRows(broken, AT)[tab]) expect(item).not.toHaveProperty(column)
+  })
+
+  it.each([
+    ['owners', 2],
+    ['assets', 15],
+  ] as const)('does not read the %s tab when the new column has another name', (tab, at) => {
+    const rows = toRows(filled)
+    const broken = { ...rows, [tab]: rows[tab].map((r, i) => (i === 0 ? r.map((c, j) => (j === at ? '메모' : c)) : r)) }
+    expect(places(broken)).toEqual([{ tab, row: 1 }])
+    expect(fromRows(broken, AT)[tab]).toEqual([])
+  })
+
+  it('does not treat other columns as optional', () => {
+    const rows = toRows(FULL)
+    const broken = { ...rows, owners: [['id'], ...FULL.owners.map((o) => [o.id])] }
+    expect(places(broken)).toContainEqual({ tab: 'owners', row: 1 })
+    expect(fromRows(broken, AT).owners).toEqual([])
+  })
+})

@@ -2,8 +2,8 @@
  * Google 시트의 탭·열 구조. 앱(저장소)과 Apps Script(월별 순자산 기록)가 함께 읽으므로 바꾸면 둘 다 고친다.
  * 모든 탭의 1행은 머리글이고 아래 순서대로 A열부터 쓴다.
  *
- *   owners     id, name
- *   assets     id, ownerId, category, name, kind, memo, maturity, market, ticker, quantity, avgPrice, manualPrice, amount, principal, rate
+ *   owners     id, name, email
+ *   assets     id, ownerId, category, name, kind, memo, maturity, market, ticker, quantity, avgPrice, manualPrice, amount, principal, rate, region
  *              (주식은 market~manualPrice, 그 밖은 amount~rate를 쓰고 나머지는 빈 칸)
  *   loans      id, ownerId, name, kind, memo, balance, rate, maturity, assetId
  *   goals      id, type, name, target, scope, refId, category, current, targetMonth, memo
@@ -25,6 +25,8 @@
  * 시트는 valueRenderOption=UNFORMATTED_VALUE, dateTimeRenderOption=FORMATTED_STRING으로 읽는다.
  * fromRows는 읽지 못한 행과 값을 버리므로, 저장소는 findSheetIssues가 문제를 알린 탭을 다시 쓰지 않는다
  * (다시 쓰면 버린 내용이 시트에서 지워진다). 머리글이 위 열 순서와 다른 탭은 아예 읽지 않는다.
+ * 다만 뒤에 덧붙인 열(owners의 email, assets의 region)은 이전에 만든 시트에 없으므로 머리글 칸이 비어 있어도 된다.
+ * 그 열의 값도 모두 비면 이전 구성이고, 값이 있으면 읽지 않고 findSheetIssues가 알린다. 머리글은 그 탭을 다시 쓸 때 생긴다.
  */
 import { monthNumber, monthNumberOfDate } from '../../domain/events'
 import {
@@ -50,8 +52,8 @@ export type SheetRows = Partial<Record<Tab, unknown[][]>>
 type Cell = string | number
 
 const COLUMNS = {
-  owners: ['id', 'name'],
-  assets: ['id', 'ownerId', 'category', 'name', 'kind', 'memo', 'maturity', 'market', 'ticker', 'quantity', 'avgPrice', 'manualPrice', 'amount', 'principal', 'rate'],
+  owners: ['id', 'name', 'email'],
+  assets: ['id', 'ownerId', 'category', 'name', 'kind', 'memo', 'maturity', 'market', 'ticker', 'quantity', 'avgPrice', 'manualPrice', 'amount', 'principal', 'rate', 'region'],
   loans: ['id', 'ownerId', 'name', 'kind', 'memo', 'balance', 'rate', 'maturity', 'assetId'],
   goals: ['id', 'type', 'name', 'target', 'scope', 'refId', 'category', 'current', 'targetMonth', 'memo'],
   schedules: ['id', 'date', 'title', 'ownerId', 'memo', 'todo', 'refIds'],
@@ -62,6 +64,9 @@ const COLUMNS = {
 } as const satisfies Record<Tab, readonly string[]>
 
 type Column<T extends Tab> = (typeof COLUMNS)[T][number]
+
+/** 이전에 만든 시트에는 없을 수 있는 마지막 열 */
+const OPTIONAL_LAST: Partial<Record<Tab, string>> = { owners: 'email', assets: 'region' }
 
 const FX_KEY = '$fx'
 const FX_FORMULA = '=IFERROR(GOOGLEFINANCE("CURRENCY:USDKRW"),"")'
@@ -125,10 +130,10 @@ function table<T extends Tab>(tab: T, records: SheetRecord<T>[]): Cell[][] {
 
 type SheetRecord<T extends Tab> = Partial<Record<Column<T>, Cell>>
 
-const ownerRecord = (o: Owner): SheetRecord<'owners'> => ({ id: o.id, name: o.name })
+const ownerRecord = (o: Owner): SheetRecord<'owners'> => ({ id: o.id, name: o.name, email: o.email })
 
 function assetRecord(a: Asset): SheetRecord<'assets'> {
-  const base = { id: a.id, ownerId: a.ownerId, category: a.category, name: a.name, kind: a.kind, memo: a.memo, maturity: a.maturity }
+  const base = { id: a.id, ownerId: a.ownerId, category: a.category, name: a.name, kind: a.kind, memo: a.memo, maturity: a.maturity, region: a.region }
   return a.category === 'stock'
     ? { ...base, market: a.market, ticker: a.ticker, quantity: num(a.quantity), avgPrice: num(a.avgPrice), manualPrice: num(a.manualPrice) }
     : { ...base, amount: num(a.amount), principal: num(a.principal), rate: num(a.rate) }
@@ -247,9 +252,17 @@ const isBlank = (v: unknown) => v === undefined || v === null || (typeof v === '
 
 const isBlankRow = (row: unknown[]) => row.every(isBlank)
 
-/** 아무것도 없는 탭이거나, 1행이 정해진 열 이름으로 시작한다. */
+/** 머리글이 있는 열의 수. 마지막 선택 열의 머리글 칸이 비었으면 그 앞까지다. */
+function headedWidth(tab: Tab, rows: unknown[][]): number {
+  const columns: readonly string[] = COLUMNS[tab]
+  const last = columns.length - 1
+  return columns[last] === OPTIONAL_LAST[tab] && isBlank(rows[0]?.[last]) ? last : columns.length
+}
+
+/** 아무것도 없는 탭이거나, 1행이 정해진 열 이름으로 시작한다. 마지막 선택 열의 머리글 칸은 비어도 된다. */
 function headerMatches(tab: Tab, rows: unknown[][]): boolean {
-  return rows.every(isBlankRow) || COLUMNS[tab].every((column, i) => text(rows[0]?.[i]).trim() === column)
+  const columns = COLUMNS[tab].slice(0, headedWidth(tab, rows))
+  return rows.every(isBlankRow) || columns.every((column, i) => text(rows[0]?.[i]).trim() === column)
 }
 
 /** 해석한 항목을 다시 쓸 때 칸의 내용이 사라지거나 달라지는가 */
@@ -272,8 +285,9 @@ function parse<T extends Tab, R>(
   keyOf: (item: R) => string,
   write: (item: R) => SheetRecord<T>,
 ): R[] {
-  const columns: readonly Column<T>[] = COLUMNS[tab]
   const all = rows[tab] ?? []
+  // 머리글이 없는 열은 정해진 열 밖으로 본다.
+  const columns: readonly Column<T>[] = COLUMNS[tab].slice(0, headedWidth(tab, all))
   const report = (row: number, reason: string) => issues.push({ tab, row, reason })
   if (!headerMatches(tab, all)) {
     report(1, '머리글이 달라 이 탭을 읽지 않았어요.')
@@ -302,7 +316,7 @@ const byId = (x: { id: string }) => x.id
 function readOwner(cell: Read<'owners'>): Owner | undefined {
   const id = required(cell('id'))
   const name = required(cell('name'))
-  return id && name ? { id, name } : undefined
+  return id && name ? { id, name, ...optional('email', required(cell('email'))) } : undefined
 }
 
 /** 손으로 고쳐 숫자가 된 국내 종목코드는 앞의 0을 되살린다. */
@@ -316,7 +330,15 @@ function readAsset(cell: Read<'assets'>): Asset | undefined {
   const ownerId = required(cell('ownerId'))
   const kindOf = category(cell('category'))
   if (!id || !ownerId || !kindOf) return undefined
-  const base = { id, ownerId, name: text(cell('name')), kind: text(cell('kind')), memo: text(cell('memo')), ...optional('maturity', date(cell('maturity'))) }
+  const base = {
+    id,
+    ownerId,
+    name: text(cell('name')),
+    kind: text(cell('kind')),
+    memo: text(cell('memo')),
+    ...optional('maturity', date(cell('maturity'))),
+    ...optional('region', required(cell('region'))),
+  }
 
   if (kindOf !== 'stock') {
     const value = amount(cell('amount'))
