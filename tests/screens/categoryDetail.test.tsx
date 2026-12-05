@@ -167,7 +167,7 @@ describe('other details', () => {
     await open(demo({ assets: [...DEMO.assets, house] }))
     await openCategory('부동산')
     const link = screen.getByRole('link', { name: '예시 아파트 & 1 시세 검색 ›' })
-    expect(link).toHaveAttribute('href', `https://fin.land.naver.com/search?q=${encodeURIComponent('예시 아파트 & 1')}`)
+    expect(link).toHaveAttribute('href', `https://m.land.naver.com/search/result/${encodeURIComponent('예시 아파트 & 1')}`)
     expect(link).toHaveAttribute('target', '_blank')
     expect(link).toHaveAttribute('rel', 'noopener noreferrer')
   })
@@ -178,7 +178,7 @@ describe('other details', () => {
     await openCategory('부동산')
     expect(screen.getByRole('link', { name: '엘스 시세 검색 ›' })).toHaveAttribute(
       'href',
-      `https://fin.land.naver.com/search?q=${encodeURIComponent('잠실 엘스')}`,
+      `https://m.land.naver.com/search/result/${encodeURIComponent('잠실 엘스')}`,
     )
   })
 

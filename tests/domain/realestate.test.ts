@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { realEstateQuery } from '../../src/domain/realestate'
+import { realEstateQuery, realEstateUrl } from '../../src/domain/realestate'
 import { KINDS } from '../../src/domain/types'
 
 describe('real estate kinds', () => {
@@ -15,6 +15,10 @@ describe('real estate price query', () => {
 
   it('does not repeat a region the name already has', () => {
     expect(realEstateQuery({ region: '잠실', name: '잠실 엘스' })).toBe('잠실 엘스')
+  })
+
+  it('keeps a slash out of the address path', () => {
+    expect(realEstateUrl({ region: '잠실', name: '엘스 1/2차' })).toBe(`https://m.land.naver.com/search/result/${encodeURIComponent('잠실 엘스 1 2차')}`)
   })
 
   it('trims the parts and leaves out empty ones', () => {

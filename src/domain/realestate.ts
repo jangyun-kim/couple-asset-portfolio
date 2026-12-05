@@ -5,5 +5,6 @@ export function realEstateQuery(a: { region?: string; name: string }): string {
   return [name.includes(region) ? '' : region, name].filter(Boolean).join(' ') || region
 }
 
-/** 네이버페이 부동산의 검색 화면 */
-export const realEstateUrl = (a: { region?: string; name: string }) => `https://fin.land.naver.com/search?q=${encodeURIComponent(realEstateQuery(a))}`
+/** 네이버 부동산 모바일의 검색 결과. 검색어가 경로에 들어가므로 `/`는 띄어쓰기로 바꾼다. */
+export const realEstateUrl = (a: { region?: string; name: string }) =>
+  `https://m.land.naver.com/search/result/${encodeURIComponent(realEstateQuery(a).replaceAll('/', ' '))}`
