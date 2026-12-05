@@ -145,7 +145,10 @@ const TERMS = ['amount', 'principal', 'maturity', 'signed', 'monthly', 'price', 
 export type Terms = Pick<AssetDraft, (typeof TERMS)[number]>
 
 /** 거래 형태별로 적어 둔 계약 값 */
-export type Shelf = Partial<Record<ReturnType<typeof dealGroup>, Terms>>
+export type Shelf = Partial<Record<ReturnType<typeof dealGroup>, Terms>> & {
+  /** 주택 유형을 고르지 않은 전세·월세에서 옮겨 갔다. */
+  unpicked?: boolean
+}
 
 const terms = (d: AssetDraft) => Object.fromEntries(TERMS.map((key) => [key, d[key]])) as Terms
 
@@ -158,10 +161,13 @@ const NO_TERMS = Object.fromEntries(TERMS.map((key) => [key, ''])) as Terms
 export function switchDeal(draft: AssetDraft, initial: AssetDraft, deal: DealType, shelf: Shelf): { draft: AssetDraft; shelf: Shelf } {
   const from = dealGroup(draft.deal)
   const to = dealGroup(deal)
-  const kept: Shelf = from === to ? shelf : { ...shelf, [from]: terms(draft) }
+  const kept: Shelf = from === to ? { ...shelf } : { ...shelf, [from]: terms(draft) }
   const first = isHousing(initial.category) && dealGroup(initial.deal) === to ? terms(initial) : NO_TERMS
   const values = from === to ? {} : (kept[to] ?? first)
-  const housing = draft.category === 'realestate' ? draft.kind : draft.housing
+  const returning = draft.category === 'realestate' && to === 'lease'
+  // 고르지 않았던 주택 유형은, 옮겨 가 있는 동안 채운 기본값 그대로면 다시 비운다.
+  const housing = returning && shelf.unpicked && draft.kind === KINDS.realestate[0] ? '' : draft.category === 'realestate' ? draft.kind : draft.housing
+  if (draft.category === 'jeonse' && to !== 'lease') kept.unpicked = draft.housing === ''
   const place =
     to === 'lease'
       ? {

@@ -43,7 +43,7 @@ export function HomeCard({ asset }: { asset: AmountAsset }) {
 
   const takeAverage = async (average: number) => {
     try {
-      await mutate({ type: 'saveAsset', asset: { ...asset, amount: average }, existing: true })
+      await mutate({ type: 'revalue', id: asset.id, trade: asset.trade!, amount: average })
     } catch (error) {
       toast(errorMessage(error, '저장하지 못했습니다'))
       return

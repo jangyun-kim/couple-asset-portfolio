@@ -190,7 +190,7 @@ h2.hd { line-height: 1.35; }
 .card.home .trade { margin-top: 14px; padding-top: 12px; border-top: 1px solid color-mix(in srgb, currentColor 12%, transparent); }
 .card.home .trade > h3 { margin: 0; font-size: 14px; overflow-wrap: anywhere; }
 .card.home .trade > p { margin: 8px 0; }
-.card.home .del { margin: 10px 0 0; }
+.card.home .del { margin: 10px 0 6px; }
 .pr.compose { background: var(--up); }
 .pr.compose i { background: #34c759; }
 .r.namerow { padding: 0; }

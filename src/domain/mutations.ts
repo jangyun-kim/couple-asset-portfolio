@@ -1,5 +1,6 @@
 import { sameEmail } from './email'
 import { goalScope } from './goals'
+import type { TradeLink } from './trade'
 import type { Asset, Goal, Loan, Owner, Portfolio, Schedule } from './types'
 
 /**
@@ -14,6 +15,8 @@ export const editMark = (editing: boolean): Edit => (editing ? { existing: true 
 export type Mutation =
   | ({ type: 'saveAsset'; asset: Asset } & Edit)
   | ({ type: 'saveLoan'; loan: Loan } & Edit)
+  /** 매매 아파트의 평가액만 바꾼다. trade는 amount를 계산한 단지다. */
+  | { type: 'revalue'; id: string; trade: TradeLink; amount: number }
   /** at은 새로 넣을 자리. 삭제한 목표를 제자리에 되살릴 때 쓴다. */
   | ({ type: 'saveGoal'; goal: Goal; at?: number } & Edit)
   | ({ type: 'saveOwner'; owner: Owner } & Edit)
@@ -136,6 +139,20 @@ function saveAsset(p: Portfolio, asset: Asset): Portfolio {
   }
 }
 
+const CHANGED_ELSEWHERE = '다른 곳에서 바뀐 항목이에요. 확인한 뒤 다시 눌러 주세요.'
+
+/** 화면이 오래됐어도 지금의 항목에서 평가액만 바꾼다. 그사이 거래 형태나 단지가 바뀌었으면 바꾸지 않는다. */
+function revalue(p: Portfolio, m: Extract<Mutation, { type: 'revalue' }>): Portfolio {
+  const asset = p.assets.find((a) => a.id === m.id)
+  const same =
+    asset?.category === 'realestate' &&
+    !asset.home?.presale &&
+    asset.kind === '아파트' &&
+    (['sgg', 'dong', 'apt', 'area'] as const).every((key) => asset.trade?.[key] === m.trade[key])
+  if (!same || !Number.isFinite(m.amount) || m.amount <= 0) throw new RuleError(CHANGED_ELSEWHERE)
+  return saveAsset(p, { ...asset, amount: m.amount })
+}
+
 /** 삭제한 자산·대출을 가리키는 목표·일정·대출의 연결은 그대로 둔다. */
 function remove(p: Portfolio, target: Extract<Mutation, { type: 'delete' }>['target'], id: string): Portfolio {
   switch (target) {
@@ -183,6 +200,8 @@ export function applyMutation(p: Portfolio, m: Mutation): Portfolio {
       return syncGoals(saveAsset(p, m.asset))
     case 'saveLoan':
       return syncGoals({ ...p, loans: upsert(p.loans, m.loan) })
+    case 'revalue':
+      return revalue(p, m)
     case 'saveGoal':
       return { ...p, goals: upsert(p.goals, followOwner(p, m.goal), m.at) }
     case 'saveOwner':

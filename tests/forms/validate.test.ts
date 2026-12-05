@@ -9,6 +9,7 @@ import {
   emptySchedule,
   goalDraftOf,
   moveIn,
+  switchDeal,
   priced,
   repriced,
   validateAsset,
@@ -263,5 +264,21 @@ describe('home contracts', () => {
     expect(result).not.toHaveProperty('maturity')
     expect(result).not.toHaveProperty('home.presale')
     expect(moveIn({ ...before, expected: '80,000' }, '2028-06-02').amount).toBe('80,000')
+  })
+})
+
+describe('switching the deal of a lease without a housing type', () => {
+  const stored = draftOf({ id: 'a', ownerId: 'o', name: '이름', memo: '', category: 'jeonse', kind: '전세보증금', amount: 10_000_000, maturity: '2027-05-05' })
+
+  it('leaves it unpicked after a look at a purchase', () => {
+    const away = switchDeal(stored, stored, 'sale', {})
+    expect(away.draft.kind).toBe('아파트')
+    const back = switchDeal(away.draft, stored, 'jeonse', away.shelf)
+    expect(back.draft).toEqual(stored)
+  })
+
+  it('keeps a type picked while away', () => {
+    const away = switchDeal(stored, stored, 'sale', {})
+    expect(switchDeal({ ...away.draft, kind: '빌라' }, stored, 'jeonse', away.shelf).draft.housing).toBe('빌라')
   })
 })

@@ -79,6 +79,11 @@ describe('jeonse card', () => {
     expect(screen.queryByRole('button', { name: /반영/ })).toBeNull()
   })
 
+  it('words an equal price correctly', async () => {
+    await open(rents(), world({ ...jeonse, amount: 410_000_000 } as Asset), '전세자금')
+    expect(await within(prices()).findByText('보증금과 같아요')).toBeInTheDocument()
+  })
+
   it('keeps the contract on screen when rents cannot be read', async () => {
     const molit = rents()
     molit.rentFail = true
@@ -160,7 +165,7 @@ describe('purchase card', () => {
     const button = await screen.findByRole('button', { name: '3개월 평균을 평가액에 반영' })
     expect(apply).not.toHaveBeenCalled()
     await userEvent.click(button)
-    expect(apply.mock.calls[0]![0]).toMatchObject({ type: 'saveAsset', existing: true, asset: { ...sale, amount: 780_000_000 } })
+    expect(apply.mock.calls[0]![0]).toEqual({ type: 'revalue', id: base.id, trade, amount: 780_000_000 })
     expect(await screen.findByText('평가액에 반영했어요')).toBeInTheDocument()
     expect(card()).toHaveTextContent('현재 평가액7억 8,000만원')
   })
@@ -171,12 +176,13 @@ describe('purchase card', () => {
     expect(card()).not.toHaveTextContent('보다')
   })
 
-  it('hides the signs of differences with the amounts', async () => {
+  it('hides differences entirely, since a rate against a public price gives the amount away', async () => {
     await open(sales(), world(sale), '부동산')
     await within(prices()).findByText(/11월 1일/)
     await click('금액 숨기기')
-    expect(card().textContent).not.toMatch(/[+−]•|억/)
-    expect(card()).toHaveTextContent('매입가보다 •••••• (+16.7%)')
+    expect(card().textContent).not.toMatch(/[+−%]|억|같아요/)
+    expect(card()).toHaveTextContent('매입가보다 ••••••')
+    expect(card().querySelector('.up, .dn')).toBeNull()
   })
 
   it('offers no changes to a viewer', async () => {

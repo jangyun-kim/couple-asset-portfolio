@@ -273,3 +273,29 @@ describe('claiming an owner', () => {
     expect(owner(restored, 'owner-new')).not.toHaveProperty('email')
   })
 })
+
+describe('taking a price average as the value', () => {
+  const trade = { sgg: '11710', dong: '예시동', apt: '예시단지', area: 84 }
+  const house = { id: 'asset-house', ownerId: 'owner-me', name: '예시 집', memo: '', category: 'realestate' as const, kind: '아파트', amount: 1, principal: 5, trade }
+  const portfolio = (asset: object) => ({ ...DEMO, assets: [asset as typeof house] })
+  const take = { type: 'revalue' as const, id: house.id, trade, amount: 900 }
+
+  it('changes only the value of the item as it is now', () => {
+    const changed = { ...house, name: '다른 사람이 고친 이름', principal: 7 }
+    expect(applyMutation(portfolio(changed), take).assets).toEqual([{ ...changed, amount: 900 }])
+  })
+
+  it.each([
+    ['became a lease', { ...house, category: 'jeonse', kind: '전세보증금' }],
+    ['became a presale', { ...house, home: { presale: { price: 1 } } }],
+    ['is linked to another area', { ...house, trade: { ...trade, area: 59 } }],
+    ['lost its link', { ...house, trade: undefined }],
+    ['is no longer an apartment', { ...house, kind: '토지' }],
+  ])('refuses when the item %s', (_, asset) => {
+    expect(() => applyMutation(portfolio(asset), take)).toThrow(RuleError)
+  })
+
+  it('refuses when the item is gone', () => {
+    expect(() => applyMutation({ ...DEMO, assets: [] }, take)).toThrow(RuleError)
+  })
+})
