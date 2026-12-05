@@ -462,3 +462,20 @@ button[data-pressed], a.del[data-pressed] { transform: scale(.92); filter: brigh
 .welcome { justify-content: safe center; }
 .welcome > * { flex: none; }
 .welcome a { color: var(--blue); }
+
+/* ---------- 앱 잠금 ---------- */
+/* 포털한 창과 알림까지 가린다. 자손이 visibility를 다시 켜지 못하게 모두에 건다. */
+body.veiled > *:not(.lockscreen), body.veiled > *:not(.lockscreen) * { visibility: hidden !important; }
+body.veiled > *:not(.lockscreen) { opacity: 0 !important; pointer-events: none !important; }
+.lockscreen { position: fixed; inset: 0; z-index: 50; display: flex; flex-direction: column; align-items: center; justify-content: safe center; gap: 12px; padding: calc(var(--safe-top) + 16px) 24px calc(var(--safe-bottom) + 16px); overflow-y: auto; background: var(--bg); text-align: center; }
+.lockscreen > * { flex: none; max-width: 340px; }
+.pin { display: flex; flex-direction: column; align-items: center; gap: 12px; width: 100%; }
+.pintitle { margin: 0; font-weight: 700; }
+.dots { display: flex; gap: 14px; }
+.dots i { width: 13px; height: 13px; border: 1.5px solid var(--mu); border-radius: 50%; }
+.dots i.on { border-color: var(--blue); background: var(--blue); }
+.pinerror { min-height: 22px; }
+.pinerror p { margin: 0; font-size: 14px; }
+.keys { display: grid; grid-template-columns: repeat(3, 72px); gap: 14px 22px; justify-content: center; }
+.keys button { width: 72px; height: 72px; border: .5px solid var(--edge); border-radius: 50%; background: rgba(120, 120, 128, .16); color: inherit; font-size: 28px; cursor: pointer; }
+.keys button.erase { border: 0; background: transparent; color: var(--blue); font-size: 15px; }

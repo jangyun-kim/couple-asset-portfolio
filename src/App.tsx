@@ -26,6 +26,7 @@ import { GoalDetail } from './screens/GoalDetail'
 import { ConnectionNotice } from './screens/ConnectionNotice'
 import { Home } from './screens/Home'
 import { InstallGuide, isStandalone } from './screens/InstallGuide'
+import { LockGate } from './screens/LockGate'
 import { Plan } from './screens/Plan'
 import { ChooseSheet, StartChoice, SwitchSheet, Welcome } from './screens/Welcome'
 import type { Account } from './state/account'
@@ -361,7 +362,7 @@ export default function App({ today, env = {} }: { today?: string; env?: Env }) 
 
   return (
     <ToastProvider>
-      {view()}
+      <LockGate onReset={logout}>{view()}</LockGate>
       <ScrollIndicator />
     </ToastProvider>
   )
