@@ -1058,3 +1058,77 @@ describe('recording the monthly net worth', () => {
     expect(cache.read(SHEET_ID)).toBeNull()
   })
 })
+
+describe('recording next to a quote lookup', () => {
+  const AT = Date.parse('2026-12-05T03:00:00Z')
+  const recorded: Portfolio = { ...SEED, snapshots: [{ month: '2026-12', net: 252_000_000 }] }
+  const found = { price: 75_000, name: '이름 KRX:005930' }
+
+  it.each([
+    ['nothing to record', recorded],
+    ['a month to record', SEED],
+  ])('lets a lookup behind a load wait for the quote with %s', async (_, seed) => {
+    const { google, repo } = setup(seed, () => AT)
+    google.state.loading = 1
+    const loading = repo.load()
+    // 앱은 불러오기가 끝나자마자 record를 부른다.
+    const recording = loading.then(() => repo.record!())
+    const looking = repo.lookupQuote!('KOSPI', '005930')
+    expect(await looking).toEqual(found)
+    await recording
+    expect(google.rows('snapshots').at(-1)).toEqual(['2026-12', 252_000_000])
+    expect(google.lock()).toBeUndefined()
+  })
+
+  it('lets a lookup behind a settle wait for the quote', async () => {
+    const { google, repo } = setup(SEED, () => AT)
+    await repo.apply({ type: 'saveAsset', asset: { ...samsung, id: 'asset-hynix', ticker: '999999', manualPrice: 1000 } })
+    expect(repo.quotesPending!()).toBe(true)
+    google.state.loading = 1
+    const settling = repo.settle!()
+    const recording = settling.then(() => repo.record!())
+    const looking = repo.lookupQuote!('KOSPI', '005930')
+    expect(await looking).toEqual(found)
+    expect(await recording).not.toBeNull()
+  })
+
+  it('does not wait for a lookup that is still waiting for its quote', async () => {
+    const google = fakeGoogle(SEED)
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => (release = resolve))
+    let paused!: () => void
+    const waitingForQuote = new Promise<void>((resolve) => (paused = resolve))
+    const repo = createSheetsRepository(SHEET_ID, fakeTokens(), google.fetchFn, () => (paused(), gate), () => AT)
+    await repo.load()
+    google.state.loading = 1
+    const looking = repo.lookupQuote!('KOSPI', '005930')
+    await waitingForQuote
+    expect(await repo.record!()).not.toBeNull()
+    release()
+    expect(await looking).toEqual(found)
+  })
+
+  it('does not break a save made while it records', async () => {
+    const { google, repo } = setup(SEED, () => AT)
+    await repo.load()
+    const recording = repo.record!()
+    const saving = repo.apply({ type: 'saveAsset', asset: NEW })
+    expect(await recording).not.toBeNull()
+    const saved = await saving
+    expect(saved.snapshots.at(-1)).toEqual({ month: '2026-12', net: 252_000_000 })
+    expect(ids(google.rows('assets'))).toContain(NEW.id)
+    expect(google.written()).toEqual(['snapshots', 'assets'])
+    expect(google.lock()).toBeUndefined()
+  })
+
+  it('records after a save that was already running, not alongside it', async () => {
+    const { google, repo } = setup(SEED, () => AT)
+    await repo.load()
+    const saving = repo.apply({ type: 'saveAsset', asset: NEW })
+    const recording = repo.record!()
+    await saving
+    expect((await recording)?.snapshots.at(-1)).toEqual({ month: '2026-12', net: 252_001_000 })
+    expect(google.written()).toEqual(['assets', 'snapshots'])
+    expect(google.lock()).toBeUndefined()
+  })
+})

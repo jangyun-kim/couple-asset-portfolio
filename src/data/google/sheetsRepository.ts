@@ -11,7 +11,8 @@
  * 쓰지 않고 다시 읽어(두 번까지) 새 시세를 채운다. 불러온 시트에 환율이 없을 때(방금 만든 시트)도 같다.
  *
  * record는 이번 달 순자산을 snapshots 탭에만 적는다. 마지막으로 읽은 데이터에 적을 것이 없으면 요청하지 않고,
- * 있으면 잠근 뒤(기다리지 않는다) 다시 읽어 확실할 때만 쓴다. 실패는 알리지 않는다.
+ * 있으면 잠근 뒤(기다리지 않는다) 다시 읽어 확실할 때만 쓴다. 실패는 알리지 않는다. 앞선 불러오기·저장 뒤에 하고 뒤의
+ * 불러오기·저장은 record를 기다리지만, lookupQuote는 record를 기다리지 않고 record 때문에 조회를 줄이지도 않는다.
  *
  * lookupQuote는 데이터 탭을 건드리지 않고 숨긴 확인 탭(schema의 LOOKUP_TAB)에만 식을 잠깐 썼다가 지운다.
  */
@@ -141,8 +142,10 @@ export function createSheetsRepository(
   /** 로그아웃이나 시트 바꾸기로 보관본을 지우면, 그 전에 만든 저장소는 보관본을 다시 쓰지 않는다. */
   const since = cache.epoch()
   let queue: Promise<unknown> = Promise.resolve()
-  /** 끝나지 않은 작업의 수 */
+  /** 끝나지 않은 작업의 수. record는 세지 않는다. */
   let waiting = 0
+  /** 데이터 탭을 읽거나 쓰는 작업(불러오기, 저장, settle, record) 중 마지막 것이 끝나는 때 */
+  let dataQueue: Promise<unknown> = Promise.resolve()
   /** 새로 쓴 시세 식(새 시트면 환율 식)의 계산을 기다리며 settle이 더 읽을 횟수 */
   let settleReads = 0
   /** 풀지 못했을 수 있는 내 잠금 탭. 다음 저장이 먼저 지운다. */
@@ -253,10 +256,12 @@ export function createSheetsRepository(
     return data
   }
 
+  /** 마지막으로 읽은 데이터에 기록할 것이 있다. 로그아웃이나 시트 바꾸기 뒤에는 쓰지 않는다. */
+  const recordDue = () => cache.epoch() === since && last !== null && monthlyRecord(last, new Date(now())) !== null
+
   async function record(): Promise<Portfolio | null> {
-    // 로그아웃이나 시트 바꾸기 뒤에는 쓰지 않는다.
-    if (cache.epoch() !== since || !last || !monthlyRecord(last, new Date(now()))) return null
-    if ((await role()) !== 'editor') return null
+    // 기다리는 동안 달라졌을 수 있어 다시 본다.
+    if (!recordDue() || (await role()) !== 'editor') return null
     return (await locked([], recordLocked)).recorded
   }
 
@@ -285,6 +290,25 @@ export function createSheetsRepository(
     waiting += 1
     const result = queue.then(task).finally(() => (waiting -= 1))
     queue = result.catch(() => {})
+    return result
+  }
+
+  /** 불러오기·저장·settle. 앞선 record가 끝난 뒤 시작해 내 잠금과 부딪히지 않는다. */
+  function dataInOrder<T>(task: () => Promise<T>): Promise<T> {
+    const earlier = dataQueue
+    const result = inOrder(() => earlier.then(task))
+    dataQueue = result.catch(() => {})
+    return result
+  }
+
+  /**
+   * 적을 것이 없으면 아무 줄에도 서지 않는다. 있으면 데이터 작업 뒤에만 서서, 시세 확인(lookup)이 기다리는 작업으로
+   * 여겨 조회를 일찍 끝내지 않고, record도 조회를 기다려 뒤의 저장을 붙잡지 않는다.
+   */
+  function recordInOrder(): Promise<Portfolio | null> {
+    if (!recordDue()) return Promise.resolve(null)
+    const result = dataQueue.then(record).catch(() => null)
+    dataQueue = result
     return result
   }
 
@@ -321,17 +345,17 @@ export function createSheetsRepository(
     isOwner: () => api.ownedByMe(),
     me: () => api.me(),
     load: () =>
-      inOrder(async () => {
+      dataInOrder(async () => {
         const { data } = await read()
         // 방금 만든 시트는 환율 식이 아직 계산 중일 수 있다.
         if (data.fx === null) settleReads = SETTLE_READS
         cache.write(sheetId, data, since)
         return data
       }),
-    apply: (m) => inOrder(() => save(m)),
+    apply: (m) => dataInOrder(() => save(m)),
     quotesPending: () => settleReads > 0,
-    settle: () => inOrder(settle),
-    record: () => inOrder(record).catch(() => null),
+    settle: () => dataInOrder(settle),
+    record: recordInOrder,
     lookupQuote: (market, ticker) => inOrder(() => lookup(market, ticker)).catch(() => ({ price: null, name: null })),
   }
 }
