@@ -4,13 +4,14 @@ import { useOpenForm } from '../state/forms'
 import { errorMessage, useStore } from '../state/store'
 import { LoadingButton } from '../ui/LoadingButton'
 import { Sheet } from '../ui/Sheet'
+import { AppLockSheet } from './AppLockSheet'
 import { InviteSheet } from './InviteSheet'
 
 /** 홈의 설정 창 */
 export function MenuSheet({ onClose }: { onClose(): void }) {
   const { account, exit, role, isOwner, email, myOwner, mutate } = useStore()
   const openForm = useOpenForm()
-  const [view, setView] = useState<'menu' | 'invite' | 'logout'>('menu')
+  const [view, setView] = useState<'menu' | 'invite' | 'lock' | 'logout'>('menu')
   const [error, setError] = useState<string>()
 
   useEffect(() => account?.picker.prepare(), [account])
@@ -36,6 +37,8 @@ export function MenuSheet({ onClose }: { onClose(): void }) {
   }
 
   if (view === 'invite' && account) return <InviteSheet account={account} onClose={onClose} />
+
+  if (view === 'lock') return <AppLockSheet onClose={onClose} />
 
   if (view === 'logout' && account) {
     return (
@@ -86,6 +89,11 @@ export function MenuSheet({ onClose }: { onClose(): void }) {
             </p>
           )}
         </>
+      )}
+      {account && (
+        <button type="button" className="del blue" onClick={() => setView('lock')}>
+          앱 잠금
+        </button>
       )}
       <PrivacyLink className="del blue" />
       {account && (

@@ -66,7 +66,7 @@ function LockScreen({ onUnlock, onReset }: { onUnlock(): void; onReset(): void }
   const check = useLockCheck(onUnlock)
 
   return (
-    <div className="lockscreen" role="dialog" aria-modal="true" aria-label="앱 잠금">
+    <div className="lockscreen" role="dialog" aria-modal="true" aria-label="잠금 화면">
       {forgot ? (
         <>
           <p>

@@ -41,7 +41,7 @@ function away(ms: number) {
   show('visible')
 }
 
-const lockScreen = () => screen.queryByRole('dialog', { name: '앱 잠금' })
+const lockScreen = () => screen.queryByRole('dialog', { name: '잠금 화면' })
 const veiled = () => document.body.classList.contains('veiled')
 
 async function enter(pin: string) {
@@ -190,7 +190,7 @@ describe('lock screen', () => {
     const { google, tokens, view } = setup()
     view()
     await click('비밀번호를 잊었어요')
-    expect(screen.getByRole('dialog', { name: '앱 잠금' })).toHaveTextContent('Google 시트는 그대로 남아요')
+    expect(lockScreen()).toHaveTextContent('Google 시트는 그대로 남아요')
     const before = google.calls.length
     await click('지우고 처음부터')
     expect(await screen.findByRole('button', { name: '시작하기' })).toBeInTheDocument()
@@ -210,5 +210,121 @@ describe('lock screen', () => {
     expect(lockScreen()).toHaveTextContent('잠금 기록을 읽지 못했어요.')
     expect(screen.queryByRole('group', { name: '숫자판' })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: '비밀번호를 잊었어요' }))
+  })
+})
+
+describe('app lock settings', () => {
+  const settings = () => screen.getByRole('dialog', { name: '앱 잠금' })
+  const openSettings = async () => {
+    await click('설정')
+    await click('앱 잠금')
+  }
+  const turnOn = async (first = PIN, second = first) => {
+    await openSettings()
+    expect(screen.getByText('새 비밀번호')).toBeInTheDocument()
+    await enter(first)
+    await screen.findByText('한 번 더 입력하세요')
+    await enter(second)
+  }
+
+  async function opened(role: 'editor' | 'viewer' = 'editor', locked = false) {
+    connected(role)
+    if (locked) await appLock.set(PIN)
+    const made = setup()
+    if (role === 'viewer') made.google.state.canEdit = false
+    const rendered = made.view()
+    if (locked) await unlock()
+    await screen.findByRole('navigation')
+    return { ...made, rendered }
+  }
+
+  it('turns the lock on and asks for it the next time the app opens', async () => {
+    const { rendered, view } = await opened()
+    await openSettings()
+    expect(settings()).toHaveTextContent('Google 드라이브에서 시트를 여는 것은 막지 못해요')
+    await click('완료')
+    await turnOn()
+    expect(await screen.findByText('앱 잠금을 켰어요')).toBeInTheDocument()
+    expect(appLock.state()).toBe('on')
+    expect(lockScreen()).toBeNull()
+    rendered.unmount()
+    view()
+    expect(screen.getByRole('group', { name: '숫자판' })).toBeInTheDocument()
+    expect(veiled()).toBe(true)
+  })
+
+  it('does not turn on when the two entries differ', async () => {
+    await opened()
+    await turnOn(PIN, BAD)
+    expect(await screen.findByRole('alert')).toHaveTextContent('두 번 입력한 숫자가 달라요. 처음부터 다시 입력해 주세요.')
+    expect(screen.getByText('새 비밀번호')).toBeInTheDocument()
+    expect(appLock.state()).toBe('off')
+  })
+
+  it('says so when the device cannot keep the lock', async () => {
+    await opened()
+    await openSettings()
+    await enter(PIN)
+    await screen.findByText('한 번 더 입력하세요')
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('full')
+    })
+    await enter(PIN)
+    expect(await screen.findByText('이 기기에는 저장할 수 없어 잠금을 켜지 못했어요.')).toBeInTheDocument()
+    expect(appLock.state()).toBe('off')
+  })
+
+  it('turns off only with the current pin', async () => {
+    await opened('editor', true)
+    await openSettings()
+    await click('잠금 끄기')
+    await enter(BAD)
+    expect(await screen.findByText('비밀번호가 맞지 않아요.')).toBeInTheDocument()
+    expect(appLock.state()).toBe('on')
+    await enter(PIN)
+    expect(await screen.findByText('앱 잠금을 껐어요')).toBeInTheDocument()
+    expect(appLock.state()).toBe('off')
+  })
+
+  it('changes the pin only with the current one', async () => {
+    const NEW = '246802'
+    await opened('editor', true)
+    await openSettings()
+    await click('비밀번호 바꾸기')
+    await enter(BAD)
+    expect(await screen.findByText('비밀번호가 맞지 않아요.')).toBeInTheDocument()
+    expect(screen.queryByText('새 비밀번호')).toBeNull()
+    await enter(PIN)
+    await screen.findByText('새 비밀번호')
+    await enter(NEW)
+    await screen.findByText('한 번 더 입력하세요')
+    await enter(NEW)
+    expect(await screen.findByText('비밀번호를 바꿨어요')).toBeInTheDocument()
+    expect(await appLock.check(PIN)).toBe('wrong')
+    expect(await appLock.check(NEW)).toBe('ok')
+  })
+
+  it('is offered to a viewer too', async () => {
+    await opened('viewer')
+    await click('설정')
+    expect(screen.getByRole('button', { name: '앱 잠금' })).toBeInTheDocument()
+  })
+
+  it('is not offered in the demo', async () => {
+    setup({ token: null }).view()
+    await click('체험하기')
+    await screen.findByRole('navigation')
+    await click('설정')
+    expect(screen.getByRole('button', { name: '체험 종료' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '앱 잠금' })).toBeNull()
+  })
+
+  it('stays on after logging out', async () => {
+    await opened('editor', true)
+    await click('설정')
+    await click('로그아웃')
+    await click('로그아웃하기')
+    expect(await screen.findByRole('button', { name: '시작하기' })).toBeInTheDocument()
+    expect(appLock.state()).toBe('on')
   })
 })
