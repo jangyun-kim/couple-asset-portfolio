@@ -130,7 +130,19 @@ export async function findPortfolioSheets(tokens: TokenProvider, fetchFn: typeof
   return checked.filter((file) => file !== null).sort((a, b) => b.modifiedAt.localeCompare(a.modifiedAt))
 }
 
-/** 이메일의 Google 계정에 편집 권한을 주고 초대 링크를 돌려준다. 알림 메일은 보내지 않는다. */
+/** 시트를 고칠 수 있는 권한 */
+const EDIT_ROLES = new Set(['writer', 'owner', 'organizer', 'fileOrganizer'])
+
+export const STILL_VIEWER =
+  '이 계정은 아직 보기만 할 수 있어요. Google 드라이브에서 이 시트의 공유 설정을 열어 그 사람을 편집자로 바꿔 주세요.'
+
+export const INVITE_UNKNOWN =
+  '초대했는지 확인하지 못했어요. Google 드라이브에서 이 시트의 공유 설정을 열어 그 사람이 편집자인지 확인해 주세요.'
+
+/**
+ * 이메일의 Google 계정에 편집 권한을 주고 초대 링크를 돌려준다. 알림 메일은 보내지 않는다.
+ * 응답의 권한이 편집이 아니면(이미 보기 권한이 있던 사람) 공유 설정에서 바꾸라고 알리고, 응답을 읽지 못하면 성공이라고 하지 않는다.
+ */
 export async function invite(
   sheetId: string,
   email: string,
@@ -139,10 +151,13 @@ export async function invite(
   appUrl: string = location.href,
 ): Promise<string> {
   if (!isEmail(email)) throw new RuleError(INVALID_EMAIL)
-  await googleSender(tokens, fetchFn)(
-    `${DRIVE}/${encodeURIComponent(sheetId)}/permissions?sendNotificationEmail=false`,
+  const result = (await googleSender(tokens, fetchFn)(
+    `${DRIVE}/${encodeURIComponent(sheetId)}/permissions?sendNotificationEmail=false&fields=role`,
     'invite',
     { type: 'user', role: 'writer', emailAddress: email.trim() },
-  )
+  )) as { role?: unknown } | null
+  const role = result?.role
+  if (typeof role !== 'string') throw new RequestError(INVITE_UNKNOWN)
+  if (!EDIT_ROLES.has(role)) throw new RuleError(STILL_VIEWER)
   return inviteLink(appUrl, sheetId)
 }

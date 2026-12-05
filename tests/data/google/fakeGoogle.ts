@@ -124,6 +124,8 @@ export function fakeGoogle(seed: Portfolio) {
     ownedByMe: true as boolean | undefined,
     /** 로그인한 계정의 이메일. 없으면 Drive가 알려주지 않는다. */
     email: undefined as string | undefined,
+    /** 초대 응답의 role. 없으면 요청한 role, null이면 role 없이 답한다. */
+    invitedRole: undefined as string | null | undefined,
     /** 요청 종류별로 정상 응답 대신 돌려줄 것 */
     fail: {} as Partial<Record<Kind, Reply>>,
     /** 요청 종류별로, 그 요청을 처리하기 전에 한 번 기다릴 일 */
@@ -281,7 +283,8 @@ export function fakeGoogle(seed: Portfolio) {
     }
     if (kind === 'invite') {
       invited.push(body)
-      return respond(200, { id: 'permission-1' })
+      const role = state.invitedRole === undefined ? body.role : state.invitedRole
+      return respond(200, role === null ? { id: 'permission-1' } : { id: 'permission-1', role })
     }
     if (kind === 'create') {
       // 만든 파일의 칸을 그대로 시트로 삼는다.

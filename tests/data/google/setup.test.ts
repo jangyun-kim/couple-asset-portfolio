@@ -165,6 +165,28 @@ describe('invite', () => {
     expect(google.invited()).toEqual([{ type: 'user', role: 'writer', emailAddress: 'family@example.com' }])
     expect(google.calls[0]!.url.pathname).toBe(`/drive/v3/files/${SHEET_ID}/permissions`)
     expect(google.calls[0]!.url.searchParams.get('sendNotificationEmail')).toBe('false')
+    expect(google.calls[0]!.url.searchParams.get('fields')).toBe('role')
+  })
+
+  it('tells to change a person who stays a viewer to an editor in the Drive sharing settings', async () => {
+    const google = fakeGoogle(DEMO)
+    google.state.invitedRole = 'reader'
+    const error = await invite(SHEET_ID, 'a@example.com', fakeTokens(), google.fetchFn, APP).catch((e: unknown) => e)
+    expect(error).toBeInstanceOf(RuleError)
+    expect((error as Error).message).toContain('Google 드라이브')
+    expect((error as Error).message).toContain('편집자')
+  })
+
+  it.each([
+    ['no role', null],
+    ['an unreadable answer', 'garbage'],
+  ] as const)('does not claim success with %s', async (_, reply) => {
+    const google = fakeGoogle(DEMO)
+    if (reply === null) google.state.invitedRole = null
+    else google.state.fail.invite = reply
+    const error = await invite(SHEET_ID, 'a@example.com', fakeTokens(), google.fetchFn, APP).catch((e: unknown) => e)
+    expect(error).toBeInstanceOf(RuleError)
+    expect((error as Error).message).toMatch(/확인|초대하지 못했어요/)
   })
 
   it.each(['', 'family', 'family@example', 'a b@example.com', 'a@@example.com', 'a@example.com,b@example.com'])(
