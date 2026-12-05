@@ -634,8 +634,8 @@ describe('a sheet made before the email and region columns', () => {
     const before = google.rows('assets').map((r) => r.slice(0, 15))
     await repo.apply({ type: 'saveAsset', asset: { ...NEW, region: '서울' } })
     const assetsId = google.grid('assets')!.sheetId
-    expect(lastCommit(google)[0]).toEqual({ appendDimension: { sheetId: assetsId, dimension: 'COLUMNS', length: 2 } })
-    expect(google.grid('assets')!.columnCount).toBe(17)
+    expect(lastCommit(google)[0]).toEqual({ appendDimension: { sheetId: assetsId, dimension: 'COLUMNS', length: 3 } })
+    expect(google.grid('assets')!.columnCount).toBe(18)
     const after = google.rows('assets')
     expect(after[0]!.slice(0, 16)).toEqual([...(before[0] as string[]), 'region'])
     expect(after[0]![16] ?? '').toBe('')

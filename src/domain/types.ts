@@ -1,3 +1,4 @@
+import type { HomeInfo } from './home'
 import type { TradeLink } from './trade'
 
 export type Category = 'stock' | 'invest' | 'savings' | 'pension' | 'jeonse' | 'realestate' | 'cash' | 'etc'
@@ -23,6 +24,8 @@ export interface BaseAsset {
   region?: string
   /** 실거래가를 볼 아파트 단지와 면적 */
   trade?: TradeLink
+  /** 전세·월세·분양·매매의 계약 내용 */
+  home?: HomeInfo
 }
 
 export interface StockAsset extends BaseAsset {

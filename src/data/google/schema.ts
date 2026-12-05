@@ -3,7 +3,7 @@
  * 모든 탭의 1행은 머리글이고 아래 순서대로 A열부터 쓴다.
  *
  *   owners     id, name, email
- *   assets     id, ownerId, category, name, kind, memo, maturity, market, ticker, quantity, avgPrice, manualPrice, amount, principal, rate, region, trade
+ *   assets     id, ownerId, category, name, kind, memo, maturity, market, ticker, quantity, avgPrice, manualPrice, amount, principal, rate, region, trade, home
  *              (주식은 market~manualPrice, 그 밖은 amount~rate를 쓰고 나머지는 빈 칸)
  *   loans      id, ownerId, name, kind, memo, balance, rate, maturity, assetId
  *   goals      id, type, name, target, scope, refId, category, current, targetMonth, memo
@@ -26,10 +26,11 @@
  * 시트는 valueRenderOption=UNFORMATTED_VALUE, dateTimeRenderOption=FORMATTED_STRING으로 읽는다.
  * fromRows는 읽지 못한 행과 값을 버리므로, 저장소는 findSheetIssues가 문제를 알린 탭을 다시 쓰지 않는다
  * (다시 쓰면 버린 내용이 시트에서 지워진다). 머리글이 위 열 순서와 다른 탭은 아예 읽지 않는다.
- * 다만 뒤에 덧붙인 열(owners의 email, assets의 region·trade)은 이전에 만든 시트에 없으므로 머리글 칸이 비어 있어도 된다.
+ * 다만 뒤에 덧붙인 열(owners의 email, assets의 region·trade·home)은 이전에 만든 시트에 없으므로 머리글 칸이 비어 있어도 된다.
  * 그 열의 값도 모두 비면 이전 구성이고, 값이 있으면 읽지 않고 findSheetIssues가 알린다. 머리글은 그 탭을 다시 쓸 때 생긴다.
  */
 import { monthNumber, monthNumberOfDate } from '../../domain/events'
+import { homeInfo, type HomeInfo } from '../../domain/home'
 import { tradeLink, type TradeLink } from '../../domain/trade'
 import {
   CATEGORY_LABEL,
@@ -55,7 +56,7 @@ type Cell = string | number
 
 const COLUMNS = {
   owners: ['id', 'name', 'email'],
-  assets: ['id', 'ownerId', 'category', 'name', 'kind', 'memo', 'maturity', 'market', 'ticker', 'quantity', 'avgPrice', 'manualPrice', 'amount', 'principal', 'rate', 'region', 'trade'],
+  assets: ['id', 'ownerId', 'category', 'name', 'kind', 'memo', 'maturity', 'market', 'ticker', 'quantity', 'avgPrice', 'manualPrice', 'amount', 'principal', 'rate', 'region', 'trade', 'home'],
   loans: ['id', 'ownerId', 'name', 'kind', 'memo', 'balance', 'rate', 'maturity', 'assetId'],
   goals: ['id', 'type', 'name', 'target', 'scope', 'refId', 'category', 'current', 'targetMonth', 'memo'],
   schedules: ['id', 'date', 'title', 'ownerId', 'memo', 'todo', 'refIds'],
@@ -68,7 +69,7 @@ const COLUMNS = {
 type Column<T extends Tab> = (typeof COLUMNS)[T][number]
 
 /** 이전에 만든 시트에는 없을 수 있는 뒤쪽 열 */
-const OPTIONAL: Partial<Record<Tab, readonly string[]>> = { owners: ['email'], assets: ['region', 'trade'] }
+const OPTIONAL: Partial<Record<Tab, readonly string[]>> = { owners: ['email'], assets: ['region', 'trade', 'home'] }
 
 const FX_KEY = '$fx'
 const FX_FORMULA = '=IFERROR(GOOGLEFINANCE("CURRENCY:USDKRW"),"")'
@@ -135,7 +136,7 @@ type SheetRecord<T extends Tab> = Partial<Record<Column<T>, Cell>>
 const ownerRecord = (o: Owner): SheetRecord<'owners'> => ({ id: o.id, name: o.name, email: o.email })
 
 function assetRecord(a: Asset): SheetRecord<'assets'> {
-  const base = { id: a.id, ownerId: a.ownerId, category: a.category, name: a.name, kind: a.kind, memo: a.memo, maturity: a.maturity, region: a.region, trade: a.trade && JSON.stringify(a.trade) }
+  const base = { id: a.id, ownerId: a.ownerId, category: a.category, name: a.name, kind: a.kind, memo: a.memo, maturity: a.maturity, region: a.region, trade: a.trade && JSON.stringify(a.trade), home: a.home && JSON.stringify(a.home) }
   return a.category === 'stock'
     ? { ...base, market: a.market, ticker: a.ticker, quantity: num(a.quantity), avgPrice: num(a.avgPrice), manualPrice: num(a.manualPrice) }
     : { ...base, amount: num(a.amount), principal: num(a.principal), rate: num(a.rate) }
@@ -154,12 +155,15 @@ const expenseRecord = (value: number): SheetRecord<'settings'> => ({ key: 'month
 const snapshotRecord = (s: Portfolio['snapshots'][number]): SheetRecord<'snapshots'> => ({ month: s.month, net: num(s.net) })
 
 /**
- * trade 열의 머리글은 연결한 단지가 있을 때만 쓴다. 그전에는 빈 칸이라, 아직 이 열을 모르는 이전 버전의 앱도 저장할 수 있다.
- * 열의 폭은 그대로 두어 마지막 연결을 풀면 시트에 남은 머리글과 값이 지워진다.
+ * trade·home 열의 머리글은 값이 있을 때만 쓴다. 그전에는 빈 칸이라, 아직 이 열을 모르는 이전 버전의 앱도 저장할 수 있다.
+ * home의 머리글을 쓰면 그 앞의 trade 머리글도 쓴다(머리글은 뒤에서부터만 비울 수 있다).
+ * 열의 폭은 그대로 두어 마지막 값을 지우면 시트에 남은 머리글과 값이 지워진다.
  */
 function assetTable(assets: Asset[]): Cell[][] {
   const rows = table('assets', assets.map(assetRecord))
-  if (!assets.some((a) => a.trade)) rows[0]![COLUMNS.assets.indexOf('trade')] = ''
+  const homes = assets.some((a) => a.home)
+  if (!homes) rows[0]![COLUMNS.assets.indexOf('home')] = ''
+  if (!homes && !assets.some((a) => a.trade)) rows[0]![COLUMNS.assets.indexOf('trade')] = ''
   return rows
 }
 
@@ -346,6 +350,14 @@ function readTrade(v: unknown): TradeLink | undefined {
   }
 }
 
+function readHome(v: unknown): HomeInfo | undefined {
+  try {
+    return homeInfo(JSON.parse(text(v)))
+  } catch {
+    return undefined
+  }
+}
+
 function readAsset(cell: Read<'assets'>): Asset | undefined {
   const id = required(cell('id'))
   const ownerId = required(cell('ownerId'))
@@ -360,6 +372,7 @@ function readAsset(cell: Read<'assets'>): Asset | undefined {
     ...optional('maturity', date(cell('maturity'))),
     ...optional('region', required(cell('region'))),
     ...optional('trade', readTrade(cell('trade'))),
+    ...optional('home', readHome(cell('home'))),
   }
 
   if (kindOf !== 'stock') {

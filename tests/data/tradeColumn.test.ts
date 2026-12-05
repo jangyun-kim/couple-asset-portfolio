@@ -21,19 +21,19 @@ const find = (p: Portfolio) => p.assets.find((a) => a.id === home.id)!
 const cut = (rows: SheetRows, width: number): SheetRows => ({ ...rows, assets: rows.assets!.map((r) => r.slice(0, width)) })
 
 describe('trade column', () => {
-  it('is the last column of assets and holds the link as text', () => {
+  it('follows region and holds the link as text', () => {
     const rows = toRows(portfolio)
-    expect(rows.assets[0]!.slice(-2)).toEqual(['region', 'trade'])
-    expect(rows.assets.find((r) => r[0] === home.id)!.at(-1)).toBe(JSON.stringify(trade))
+    expect(rows.assets[0]!.slice(-3)).toEqual(['region', 'trade', ''])
+    expect(rows.assets.find((r) => r[0] === home.id)!.at(-2)).toBe(JSON.stringify(trade))
     expect(find(fromRows(rows, AT)).trade).toEqual(trade)
     expect(findSheetIssues(rows)).toEqual([])
   })
 
   it('leaves the header blank until an apartment is linked, so an older app can still save', () => {
     const rows = toRows(DEMO)
-    expect(rows.assets[0]).toHaveLength(17)
-    expect(rows.assets[0]!.slice(-2)).toEqual(['region', ''])
-    expect(rows.assets.every((r) => r.length === 17 && (r[16] ?? '') === '')).toBe(true)
+    expect(rows.assets[0]).toHaveLength(18)
+    expect(rows.assets[0]!.slice(-3)).toEqual(['region', '', ''])
+    expect(rows.assets.every((r) => r.length === 18 && (r[16] ?? '') === '')).toBe(true)
     expect(findSheetIssues(rows)).toEqual([])
   })
 
@@ -47,7 +47,7 @@ describe('trade column', () => {
     'reports %s so that the tab is not written over',
     (cell) => {
       const rows = toRows(portfolio)
-      const assets = rows.assets.map((r) => (r[0] === home.id ? [...r.slice(0, -1), cell] : r))
+      const assets = rows.assets.map((r) => (r[0] === home.id ? [...r.slice(0, 16), cell, ''] : r))
       expect(findSheetIssues({ ...rows, assets }).map((i) => i.tab)).toEqual(['assets'])
       expect(find(fromRows({ ...rows, assets }, AT))).not.toHaveProperty('trade')
     },
