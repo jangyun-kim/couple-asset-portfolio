@@ -1,10 +1,12 @@
 /**
  * Google 시트 저장소. 실제 자산 데이터를 덮어쓰므로, 확실하지 않으면 쓰지 않는다.
  *
- * apply는 최신 데이터를 다시 읽어 변경하고 바뀐 탭만 덮어쓴다. snapshots 탭은 Apps Script의 것이라 쓰지 않는다.
- * 사용자 데이터는 RAW 요청 하나로 먼저 쓰고, quotes 탭의 식은 그 뒤에 USER_ENTERED 요청으로 쓴다.
- * 식 쓰기만 실패하면 데이터는 저장된 것이므로 성공으로 보고, 다음 apply가 식을 다시 만든다.
- * 그동안 종목과 맞지 않는 식의 시세는 버린다.
+ * apply는 시트를 잠근 뒤(lock.ts) 최신 데이터를 다시 읽어 변경하고, 바뀐 탭만 덮어쓴다.
+ * snapshots 탭은 Apps Script의 것이라 쓰지 않는다.
+ * 바뀐 탭(필요하면 quotes 탭의 식까지)과 잠금 해제는 spreadsheets.batchUpdate 한 요청이다. 그사이 잠금을 넘겨받은
+ * 사람이 있으면 내 잠금 탭이 없어 요청 전체가 실패하므로, 남의 저장을 조용히 덮어쓰지 않는다(BusyError).
+ * 글은 모두 문자열 값으로 쓰고 식은 quotes 탭의 식만 식으로 쓴다(cells.ts). 종목과 맞지 않는 식의 시세는 버린다.
+ * 쓸 것이 없거나, 거절하거나, 실패해도 잠금을 푼다. 풀지 못했으면 다음 저장이 먼저 지운다.
  * 저장은 새로 쓴 식의 계산을 기다리지 않는다. 대신 quotesPending이 켜지고, 앱이 잠시 뒤 부르는 settle이
  * 쓰지 않고 다시 읽어(두 번까지) 새 시세를 채운다. 불러온 시트에 환율이 없을 때(방금 만든 시트)도 같다.
  *
@@ -13,12 +15,14 @@
 import { applyMutation, type Mutation } from '../../domain/mutations'
 import type { Market, Portfolio } from '../../domain/types'
 import { cache } from '../cache'
-import { PermissionError, SheetDataError, type QuoteLookup, type Repository } from '../repository'
-import { createGoogleApi, type Rows } from './api'
+import { BusyError, PermissionError, SheetDataError, type QuoteLookup, type Repository } from '../repository'
+import { BatchRejectedError, createGoogleApi, type Rows, type SheetProperties } from './api'
 import type { TokenProvider } from './auth'
+import { updateCellsRequest } from './cells'
+import { acquireLock, LOCK_RETRY_MS, releaseRequest } from './lock'
 import { findSheetIssues, fromRows, lookupRow, quoteRows, readLookup, TABS, toRows, type SheetIssue, type Tab } from './schema'
 
-/** 앱이 RAW로 쓰는 탭 */
+/** 앱이 글과 수로 쓰는 탭 */
 const DATA_TABS = TABS.filter((tab) => tab !== 'snapshots' && tab !== 'quotes')
 
 /** 식까지 읽는 탭 */
@@ -68,7 +72,7 @@ function padded(rows: Rows, length: number): Rows {
 
 /**
  * 손으로 넣은 식이 있는 칸. 다시 쓰면 식이 계산값으로 바뀐다.
- * RAW로 저장한 '='로 시작하는 글은 두 방식으로 똑같이 읽히므로 식이 아니다.
+ * 글로 저장한 '='로 시작하는 글은 두 방식으로 똑같이 읽히므로 식이 아니다.
  */
 function typedFormulas(tab: Tab, values: Rows, formulas: Rows): SheetIssue[] {
   return formulas.flatMap((row, r) =>
@@ -96,6 +100,16 @@ const LOOKUP_DELAYS = [500, 1000, 1500]
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
 
+/** 격자가 모자란 만큼 행과 열을 늘리는 요청 */
+function growRequests({ sheetId, rowCount, columnCount }: SheetProperties, values: Rows): object[] {
+  const rows = values.length - rowCount
+  const columns = Math.max(0, ...values.map((row) => row.length)) - columnCount
+  return [
+    ...(rows > 0 ? [{ appendDimension: { sheetId, dimension: 'ROWS', length: rows } }] : []),
+    ...(columns > 0 ? [{ appendDimension: { sheetId, dimension: 'COLUMNS', length: columns } }] : []),
+  ]
+}
+
 /** 새 시세 식을 쓴 뒤 계산을 기다리며 다시 읽는 최대 횟수(처음 한 번과 다시 한 번) */
 const SETTLE_READS = 2
 
@@ -114,6 +128,7 @@ export function createSheetsRepository(
   tokens: TokenProvider,
   fetchFn: typeof fetch = fetch,
   wait: (ms: number) => Promise<void> = sleep,
+  now: () => number = Date.now,
 ): Repository {
   const api = createGoogleApi(sheetId, tokens, fetchFn)
   /** 로그아웃이나 시트 바꾸기로 보관본을 지우면, 그 전에 만든 저장소는 보관본을 다시 쓰지 않는다. */
@@ -123,6 +138,8 @@ export function createSheetsRepository(
   let waiting = 0
   /** 새로 쓴 시세 식(새 시트면 환율 식)의 계산을 기다리며 settle이 더 읽을 횟수 */
   let settleReads = 0
+  /** 풀지 못했을 수 있는 내 잠금 탭. 다음 저장이 먼저 지운다. */
+  let leftover: number | null = null
 
   async function read() {
     const [rows, formulas] = await Promise.all([api.readValues(), api.readFormulas(FORMULA_TABS)])
@@ -134,7 +151,30 @@ export function createSheetsRepository(
 
   async function save(m: Mutation): Promise<Portfolio> {
     if ((await role()) !== 'editor') throw new PermissionError('보기 전용 계정이라 저장할 수 없어요.')
-    const { rows, formulas, data: before } = await read()
+    if (leftover !== null) {
+      const stale = leftover
+      leftover = null
+      await api.batch([releaseRequest(stale)]).catch(() => {})
+    }
+    const lock = await acquireLock(api, { now, wait, retries: LOCK_RETRY_MS })
+    let released = false
+    try {
+      const { saved, wrote } = await writeLocked(m, lock.sheetId)
+      released = wrote
+      return saved
+    } finally {
+      if (!released) {
+        await api.batch([releaseRequest(lock.sheetId)]).catch((error) => {
+          // 400이면 이미 없는 잠금이다. 그 밖은 보내지 못했을 수 있다.
+          if (!(error instanceof BatchRejectedError)) leftover = lock.sheetId
+        })
+      }
+    }
+  }
+
+  /** 잠근 채로 다시 읽고 바꿔 쓴다. 썼으면(wrote) 같은 요청이 잠금도 풀었다. 아니면 푸는 것은 부른 쪽의 몫이다. */
+  async function writeLocked(m: Mutation, lockId: number): Promise<{ saved: Portfolio; wrote: boolean }> {
+    const [{ rows, formulas, data: before }, grid] = await Promise.all([read(), api.sheets()])
     const next = applyMutation(before, m)
     const oldRows = toRows(before)
     const newRows = toRows(next)
@@ -152,26 +192,39 @@ export function createSheetsRepository(
       (JSON.stringify(quoteRows(before.assets)) !== JSON.stringify(quoteRows(next.assets)) ||
         quoteTable(formulas.quotes) !== quoteTable(newRows.quotes))
 
-    if (changed.length > 0) {
-      await api.write(
-        'RAW',
-        changed.map((tab) => ({ tab, values: padded(newRows[tab], rows[tab].length) })),
-      )
-    }
-    let wroteQuotes = false
-    if (quotesDue) {
-      const length = Math.max(rows.quotes.length, formulas.quotes.length)
-      wroteQuotes = await api.write('USER_ENTERED', [{ tab: 'quotes', values: padded(newRows.quotes, length) }]).then(
-        () => true,
-        () => false,
-      )
+    // 줄어든 행은 빈 값으로 덮는다.
+    const tabs: { tab: Tab; values: Rows }[] = [
+      ...changed.map((tab) => ({ tab, values: padded(newRows[tab], rows[tab].length) })),
+      ...(quotesDue ? [{ tab: 'quotes' as const, values: padded(newRows.quotes, Math.max(rows.quotes.length, formulas.quotes.length)) }] : []),
+    ]
+    if (tabs.length > 0) {
+      const props = tabs.map(({ tab }) => {
+        const found = grid.find((s) => s.title === tab)
+        if (!found) throw new SheetDataError('시트의 구성이 앱과 달라 저장하지 않았어요. 탭을 지우거나 이름을 바꿨는지 확인해 주세요.', tab)
+        return found
+      })
+      const requests = [
+        ...tabs.flatMap(({ values }, i) => growRequests(props[i]!, values)),
+        ...tabs.map(({ tab, values }, i) => updateCellsRequest(props[i]!.sheetId, tab, values)),
+        releaseRequest(lockId),
+      ]
+      try {
+        await api.batch(requests)
+      } catch (error) {
+        // 내 잠금 탭이 없어 거절됐으면 그사이 누군가 잠금을 넘겨받아 저장했다.
+        if (error instanceof BatchRejectedError) {
+          const current = await api.sheets().catch(() => null)
+          if (current && !current.some((s) => s.sheetId === lockId)) throw new BusyError()
+        }
+        throw error
+      }
     }
 
     // 방금 쓴 식의 시세는 아직 믿을 수 없으므로 settle이 잠시 뒤 다시 읽는다.
     const saved = { ...next, ...trustedQuotes(next, formulas.quotes), fetchedAt: new Date().toISOString() }
-    if (wroteQuotes && !hasAllQuotes(saved)) settleReads = SETTLE_READS
+    if (quotesDue && !hasAllQuotes(saved)) settleReads = SETTLE_READS
     cache.write(sheetId, saved, since)
-    return saved
+    return { saved, wrote: tabs.length > 0 }
   }
 
   async function settle(): Promise<Portfolio | null> {

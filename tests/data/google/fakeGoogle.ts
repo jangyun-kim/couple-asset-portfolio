@@ -6,10 +6,14 @@ import type { Portfolio } from '../../../src/domain/types'
 export const SHEET_ID = 'fake-sheet-id'
 export const TOKEN = 'fake-token'
 
+/** spreadsheets.batchUpdate의 요청 하나 */
+export type SheetRequest = Record<string, any>
+
 export interface Call {
   method: string
   url: URL
-  body?: { valueInputOption: string; data: { range: string; values: unknown[][] }[] }
+  /** 요청에 따라 values:batchUpdate의 valueInputOption·data, 또는 batchUpdate의 requests만 있다. */
+  body?: { valueInputOption: string; data: { range: string; values: unknown[][] }[]; requests: SheetRequest[] }
   authorization: string | undefined
 }
 
@@ -53,6 +57,9 @@ function trim(rows: unknown[][]): unknown[][] {
 /** 시세를 미리 확인할 때 쓰는 탭. TABS에 없으며 처음에는 시트에 없다. */
 export const SCRATCH = 'app_lookup'
 
+/** 저장하는 동안 있는 잠금 탭 */
+export const LOCK = 'app_lock'
+
 export const PRICES: Record<string, number> = {
   'CURRENCY:USDKRW': 1400,
   'KRX:005930': 75_000,
@@ -78,21 +85,137 @@ function evaluate(cell: unknown): unknown {
   return match[2] === 'name' ? `이름 ${match[1]}` : price
 }
 
+/** 탭의 속성. Sheets의 새 탭은 1000행 26열이다. */
+export interface Grid {
+  sheetId: number
+  hidden: boolean
+  rowCount: number
+  columnCount: number
+}
+
+type Kind = 'list' | 'meta' | 'sheets' | 'create' | 'invite' | 'role' | 'read' | 'raw' | 'formula' | 'add' | 'lock' | 'commit' | 'release'
+
+/** batchUpdate 요청의 종류: 데이터를 쓰면 commit, 잠금 탭을 더하면 lock, 탭 지우기만이면 release, 그 밖은 add */
+function batchKind(requests: SheetRequest[], held: Set<number>): Kind {
+  const lockIds = new Set([...held, ...requests.flatMap((r) => (r.addSheet?.properties?.title === LOCK ? [r.addSheet.properties.sheetId] : []))])
+  if (requests.some((r) => r.appendDimension || (r.updateCells && !lockIds.has(r.updateCells.start?.sheetId)))) return 'commit'
+  if (requests.some((r) => r.addSheet?.properties?.title === LOCK)) return 'lock'
+  if (requests.length > 0 && requests.every((r) => r.deleteSheet)) return 'release'
+  return 'add'
+}
+
+/** 칸의 userEnteredValue를 가짜 시트의 값으로. 식은 글로 남겨 읽을 때 계산한다. */
+const decode = (cell: { userEnteredValue?: Record<string, unknown> } | undefined) => Object.values(cell?.userEnteredValue ?? {})[0] ?? ''
+
 export function fakeGoogle(seed: Portfolio) {
-  const sheet = structuredClone(toRows(seed)) as Record<Tab, unknown[][]> & { [SCRATCH]?: unknown[][] }
+  const sheet = structuredClone(toRows(seed)) as Record<Tab, unknown[][]> & { [SCRATCH]?: unknown[][]; [LOCK]?: unknown[][] }
+  const tabs = sheet as unknown as Record<string, unknown[][] | undefined>
+  const grids = new Map<string, Grid>()
+  let nextSheetId = 100
   const added: { title: string; hidden?: boolean }[] = []
+  /** 실제로 칸이 써진 탭(잠금 탭 제외), 쓴 순서대로 */
+  const log: string[] = []
   const invited: unknown[] = []
   const calls: Call[] = []
   const state = {
     canEdit: true as boolean | undefined,
     /** 요청 종류별로 정상 응답 대신 돌려줄 것 */
-    fail: {} as { read?: Reply; role?: Reply; raw?: Reply; formula?: Reply; add?: Reply; create?: Reply; invite?: Reply; list?: Reply; meta?: Reply },
+    fail: {} as Partial<Record<Kind, Reply>>,
+    /** 요청 종류별로, 그 요청을 처리하기 전에 한 번 기다릴 일 */
+    before: {} as Partial<Record<Kind, () => Promise<unknown>>>,
     /** Drive 파일 목록에 보일 스프레드시트 */
     files: [] as FakeFile[],
     /** 파일 목록 한 쪽의 크기 */
     pageSize: 100,
     /** 시세 확인 탭을 값으로 읽을 때 계산 중으로 답할 횟수 */
     loading: 0,
+  }
+
+  const titles = () => Object.keys(tabs).filter((title) => tabs[title] !== undefined)
+
+  /** 탭의 속성. 테스트가 직접 넣은 탭도 처음 볼 때 속성이 생긴다. */
+  function grid(title: string): Grid | undefined {
+    const rows = tabs[title]
+    if (!rows) {
+      grids.delete(title)
+      return undefined
+    }
+    let found = grids.get(title)
+    if (!found) {
+      found = {
+        sheetId: nextSheetId++,
+        hidden: title === SCRATCH || title === LOCK,
+        rowCount: Math.max(1000, rows.length),
+        columnCount: Math.max(26, ...rows.map((r) => r.length)),
+      }
+      grids.set(title, found)
+    }
+    return found
+  }
+
+  const current = () => new Map(titles().map((title) => [title, { ...grid(title)! }]))
+
+  /**
+   * 요청들을 차례로 적용한다. Sheets처럼 하나라도 틀리면(같은 제목의 탭 추가, 없는 sheetId, 격자 밖 쓰기)
+   * 아무것도 바꾸지 않고 false. 먼저 속성만으로 모두 확인한 뒤 칸을 바꾼다.
+   */
+  function batch(requests: SheetRequest[]): boolean {
+    const plan = current()
+    const titleOf = (sheetId: unknown) => [...plan].find(([, g]) => g.sheetId === sheetId)?.[0]
+    const steps: (() => void)[] = []
+    for (const r of requests) {
+      if (r.addSheet) {
+        const { title, sheetId, hidden } = r.addSheet.properties ?? {}
+        if (typeof title !== 'string' || plan.has(title) || (sheetId !== undefined && titleOf(sheetId) !== undefined)) return false
+        if (sheetId !== undefined && !(Number.isInteger(sheetId) && sheetId > 0 && sheetId <= 0x7fffffff)) return false
+        const made: Grid = { sheetId: sheetId ?? nextSheetId++, hidden: hidden === true, rowCount: 1000, columnCount: 26 }
+        plan.set(title, made)
+        steps.push(() => {
+          tabs[title] = []
+          grids.set(title, { ...made })
+          added.push({ title, hidden })
+        })
+      } else if (r.deleteSheet) {
+        const title = titleOf(r.deleteSheet.sheetId)
+        if (title === undefined) return false
+        plan.delete(title)
+        steps.push(() => {
+          delete tabs[title]
+          grids.delete(title)
+        })
+      } else if (r.appendDimension) {
+        const { sheetId, dimension, length } = r.appendDimension
+        const title = titleOf(sheetId)
+        if (title === undefined || !(Number.isInteger(length) && length > 0) || (dimension !== 'ROWS' && dimension !== 'COLUMNS')) return false
+        const g = plan.get(title)!
+        if (dimension === 'ROWS') g.rowCount += length
+        else g.columnCount += length
+        const next = { ...g }
+        steps.push(() => grids.set(title, next))
+      } else if (r.updateCells) {
+        const { start, rows, fields } = r.updateCells
+        const title = titleOf(start?.sheetId)
+        if (title === undefined || fields !== 'userEnteredValue' || !Array.isArray(rows)) return false
+        const g = plan.get(title)!
+        const top = start.rowIndex ?? 0
+        const left = start.columnIndex ?? 0
+        const width = Math.max(0, ...rows.map((row: { values?: unknown[] }) => row.values?.length ?? 0))
+        if (top + rows.length > g.rowCount || left + width > g.columnCount) return false
+        steps.push(() => {
+          const target = tabs[title]!
+          rows.forEach((row: { values?: { userEnteredValue?: Record<string, unknown> }[] }, i: number) => {
+            const cells = [...(target[top + i] ?? [])]
+            ;(row.values ?? []).forEach((cell, j) => (cells[left + j] = decode(cell)))
+            target[top + i] = cells
+          })
+          if (title !== LOCK) log.push(title)
+        })
+      } else {
+        return false
+      }
+    }
+    steps.forEach((step) => step())
+    return true
   }
 
   const respond = (status: number, body: unknown) => new Response(JSON.stringify(body), { status })
@@ -103,18 +226,24 @@ export function fakeGoogle(seed: Portfolio) {
     const body = typeof init.body === 'string' ? JSON.parse(init.body) : undefined
     calls.push({ method, url, body, authorization: (init.headers as Record<string, string> | undefined)?.Authorization })
 
-    const adding = url.pathname.endsWith(':batchUpdate') && !url.pathname.endsWith('values:batchUpdate')
-    const kind = method === 'GET' && url.pathname === '/drive/v3/files'
+    const batching = url.pathname.endsWith(':batchUpdate') && !url.pathname.endsWith('values:batchUpdate')
+    const lockIds = new Set([grid(LOCK)?.sheetId].filter((id) => id !== undefined))
+    const kind: Kind = method === 'GET' && url.pathname === '/drive/v3/files'
       ? 'list'
       : method === 'GET' && /^\/v4\/spreadsheets\/[^/:]+$/.test(url.pathname)
-      ? 'meta'
+      ? (url.searchParams.get('fields') ?? '').includes('sheetId') ? 'sheets' : 'meta'
       : url.pathname === '/v4/spreadsheets'
       ? 'create'
       : url.pathname.endsWith('/permissions')
       ? 'invite'
-      : adding
-      ? 'add'
+      : batching
+      ? batchKind(body.requests ?? [], lockIds)
       : url.hostname === 'www.googleapis.com' ? 'role' : method === 'GET' ? 'read' : body.valueInputOption === 'RAW' ? 'raw' : 'formula'
+    const before = state.before[kind]
+    if (before) {
+      delete state.before[kind]
+      await before()
+    }
     const failure = state.fail[kind]
     if (failure === 'offline') throw new TypeError('Failed to fetch')
     if (failure === 'garbage') return new Response('<html>', { status: 200 })
@@ -130,6 +259,14 @@ export function fakeGoogle(seed: Portfolio) {
       const file = state.files.find((f) => url.pathname.endsWith(`/${f.id}`))
       return file ? respond(200, { sheets: file.tabs.map((title) => ({ properties: { title } })) }) : respond(404, {})
     }
+    if (kind === 'sheets') {
+      return respond(200, {
+        sheets: titles().map((title) => {
+          const { sheetId, hidden, rowCount, columnCount } = grid(title)!
+          return { properties: { sheetId, title, ...(hidden ? { hidden } : {}), gridProperties: { rowCount, columnCount } } }
+        }),
+      })
+    }
     if (kind === 'invite') {
       invited.push(body)
       return respond(200, { id: 'permission-1' })
@@ -138,51 +275,47 @@ export function fakeGoogle(seed: Portfolio) {
       // 만든 파일의 칸을 그대로 시트로 삼는다.
       for (const tab of TABS) delete (sheet as Partial<typeof sheet>)[tab]
       for (const { properties, data } of (body as unknown as { sheets: CreatedSheet[] }).sheets) {
-        sheet[properties.title as Tab] = data[0]!.rowData.map((row) =>
-          row.values.map((cell) => Object.values(cell.userEnteredValue ?? {})[0] ?? ''),
-        )
+        sheet[properties.title as Tab] = data[0]!.rowData.map((row) => row.values.map(decode))
       }
       return respond(200, { spreadsheetId: CREATED_ID })
     }
     if (kind === 'role') return respond(200, state.canEdit === undefined ? {} : { capabilities: { canEdit: state.canEdit } })
-    if (kind === 'add') {
-      const { title, hidden } = body.requests[0].addSheet.properties
-      if (title !== SCRATCH || sheet[SCRATCH]) return respond(400, {})
-      added.push({ title, hidden })
-      sheet[SCRATCH] = []
-      return respond(200, {})
-    }
+    if (batching) return batch(body.requests ?? []) ? respond(200, { replies: [] }) : respond(400, { error: { code: 400 } })
     if (kind === 'read') {
       const formulas = url.searchParams.get('valueRenderOption') === 'FORMULA'
       const ranges = url.searchParams.getAll('ranges')
       // 없는 탭을 읽으면 Sheets는 400으로 답한다.
-      if (ranges.some((range) => !sheet[range.split('!')[0] as Tab])) return respond(400, {})
+      if (ranges.some((range) => !tabs[range.split('!')[0]!])) return respond(400, {})
       const pending = !formulas && ranges[0]!.startsWith(SCRATCH) && state.loading-- > 0
       return respond(200, {
         valueRanges: ranges.map((range) => {
-          const tab = range.split('!')[0] as Tab
-          const rows = sheet[tab]!
+          const tab = range.split('!')[0]!
+          const rows = tabs[tab]!
           const shown = (cell: unknown) => (pending && String(cell).startsWith('=') ? 'Loading...' : evaluate(cell))
           const values = trim(rows.map((r) => r.map(formulas ? asFormula : shown)))
           return values.length > 0 ? { range: tab, values } : { range: tab }
         }),
       })
     }
+    for (const { range } of body.data) {
+      if (!tabs[range.replace('!A1', '')]) return respond(400, {})
+    }
     for (const { range, values } of body.data) {
-      const tab = range.replace('!A1', '') as Tab
-      if (!TABS.includes(tab) && !sheet[tab as typeof SCRATCH]) return respond(400, {})
-      const rows = sheet[tab]
+      const tab = range.replace('!A1', '')
+      const rows = tabs[tab]!
       values.forEach((row: unknown[], i: number) => {
         const target = [...(rows[i] ?? [])]
         row.forEach((cell, j) => (target[j] = cell))
         rows[i] = target
       })
+      log.push(tab)
     }
     return respond(200, {})
   }) as typeof fetch
 
   const writes = () => calls.filter((c) => c.method !== 'GET')
-  const written = () => writes().flatMap((c) => (c.body!.data ?? []).map((d) => d.range.replace('!A1', '')))
+  /** batchUpdate로 보낸 요청 목록(실패한 것 포함) */
+  const batches = () => writes().flatMap((c) => (c.body?.requests ? [c.body.requests] : []))
 
   return {
     sheet,
@@ -190,11 +323,18 @@ export function fakeGoogle(seed: Portfolio) {
     state,
     fetchFn,
     writes,
-    written,
+    batches,
+    /** 실제로 칸이 써진 탭(잠금 탭 제외), 쓴 순서대로 */
+    written: () => [...log],
     rows: (tab: Tab) => trim(sheet[tab]),
+    grid,
+    /** 숨긴 탭의 제목 */
+    hiddenTabs: () => titles().filter((title) => grid(title)!.hidden),
     added: () => added,
     invited: () => invited,
     scratch: () => trim(sheet[SCRATCH] ?? []),
+    /** 잠금 탭의 칸. 없으면 undefined */
+    lock: () => sheet[LOCK] && trim(sheet[LOCK]),
   }
 }
 

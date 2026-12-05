@@ -76,3 +76,11 @@ export class LoginError extends RuleError {
 export class RequestError extends RuleError {
   override name = 'RequestError'
 }
+
+/** 다른 사람(기기)이 저장하는 중이라 잠금을 얻지 못했거나, 쓰기 전에 잠금을 넘겨받았다. 아무것도 쓰지 않았다. */
+export class BusyError extends RuleError {
+  override name = 'BusyError'
+  constructor(message = '다른 사람이 저장하는 중이에요. 잠시 후 다시 눌러 주세요.') {
+    super(message)
+  }
+}

@@ -16,9 +16,11 @@
  *
  * 이 밖에 저장하기 전 시세를 확인하는 숨긴 탭 app_lookup이 있다(처음 조회할 때 앱이 만든다). A1:C1에 가격 식,
  * 종목명 식, 'q:종목'을 USER_ENTERED로 잠깐 쓰고 지운다. TABS에 없으므로 데이터로 읽지 않는다.
+ * 앱이 저장하는 동안에는 숨긴 잠금 탭 app_lock도 있다(lock.ts). 저장이 끝나면 지운다.
  *
  * 금액은 원(해외 주식의 avgPrice·manualPrice·시세는 달러), 날짜는 YYYY-MM-DD 문자열이다.
- * quotes 탭과 app_lookup 탭의 식만 USER_ENTERED로 쓰고 나머지는 모두 RAW로 쓴다. 시트에 값을 직접 쓰는 쪽(Apps Script)은
+ * 데이터 탭은 spreadsheets.batchUpdate의 updateCells로 쓴다. 글은 모두 문자열 값, 수는 수 값이고 식은 quotes 탭의 식만
+ * 식으로 쓴다(cells.ts). app_lookup 탭의 식은 USER_ENTERED로 쓴다. 시트에 값을 직접 쓰는 쪽(Apps Script)은
  * 날짜·월·종목코드 칸이 날짜나 숫자로 바뀌지 않게 일반 텍스트로 써야 한다.
  * 줄어든 행은 빈 값으로 덮으므로 읽을 때 빈 행은 건너뛴다.
  *
@@ -112,7 +114,7 @@ export function readLookup(row: unknown[]): { price: number | null; name: string
   return { price: price(row[0]) ?? null, name: quoteName(row[1]) ?? null }
 }
 
-/** quotes 탭의 종목 행 `[assetId, 가격 식, 종목명 식]`. USER_ENTERED로 쓰므로 종목코드나 id가 안전하지 않은 종목은 뺀다. */
+/** quotes 탭의 종목 행 `[assetId, 가격 식, 종목명 식]`. 식으로 쓰므로 종목코드나 id가 안전하지 않은 종목은 뺀다. */
 export function quoteRows(assets: Asset[]): string[][] {
   return assets.flatMap((a) => {
     if (a.category !== 'stock' || !isPlainId(a.id)) return []
@@ -151,7 +153,7 @@ const expenseRecord = (value: number): SheetRecord<'settings'> => ({ key: 'month
 
 const snapshotRecord = (s: Portfolio['snapshots'][number]): SheetRecord<'snapshots'> => ({ month: s.month, net: num(s.net) })
 
-/** 머리글을 포함한 탭별 행. quotes 탭은 식이고, 그 밖은 RAW로 저장할 값이다. */
+/** 머리글을 포함한 탭별 행. quotes 탭은 식이고, 그 밖은 글과 수로 저장할 값이다. */
 export function toRows(p: Portfolio): Record<Tab, Cell[][]> {
   return {
     owners: table('owners', p.owners.map(ownerRecord)),

@@ -4,7 +4,8 @@ import type { Portfolio } from '../../domain/types'
 import { RequestError } from '../repository'
 import { googleSender } from './api'
 import type { TokenProvider } from './auth'
-import { TABS, toRows, type Tab } from './schema'
+import { cellData } from './cells'
+import { TABS, toRows } from './schema'
 
 const SHEETS = 'https://sheets.googleapis.com/v4/spreadsheets'
 const DRIVE = 'https://www.googleapis.com/drive/v3/files'
@@ -49,14 +50,6 @@ const EMPTY: Portfolio = {
   fetchedAt: '',
 }
 
-/** 글자는 그대로 저장하고, 앱이 만든 quotes 탭의 식만 식으로 넣는다. */
-function cell(tab: Tab, value: string | number) {
-  if (value === '') return {}
-  if (typeof value === 'number') return { userEnteredValue: { numberValue: value } }
-  const formula = tab === 'quotes' && value.startsWith('=')
-  return { userEnteredValue: formula ? { formulaValue: value } : { stringValue: value } }
-}
-
 /**
  * 모든 탭과 머리글, 처음 명의를 담은 새 시트를 만들고 id를 돌려준다.
  * 한 번의 요청으로 만들어 반만 만들어진 시트가 남지 않는다.
@@ -67,7 +60,7 @@ export async function createPortfolioSheet(tokens: TokenProvider, fetchFn: typeo
     properties: { title: SHEET_TITLE, locale: 'ko_KR', timeZone: 'Asia/Seoul' },
     sheets: TABS.map((tab) => ({
       properties: { title: tab },
-      data: [{ rowData: rows[tab].map((row) => ({ values: row.map((value) => cell(tab, value)) })) }],
+      data: [{ rowData: rows[tab].map((row) => ({ values: row.map((value) => cellData(tab, value)) })) }],
     })),
   })) as { spreadsheetId?: unknown } | null
   const id = result?.spreadsheetId

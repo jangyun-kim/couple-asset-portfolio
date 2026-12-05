@@ -364,12 +364,12 @@ describe('saving with an expired login', () => {
     await tabs()
     await tick()
     await fillCash('새 통장')
-    google.state.fail.raw = 401
+    google.state.fail.commit = 401
     await save()
     const prompt = await screen.findByRole('dialog', { name: '다시 로그인' })
     expect(screen.getByLabelText('이름')).toHaveValue('새 통장')
     expect(request).not.toHaveBeenCalled()
-    google.state.fail.raw = undefined
+    google.state.fail.commit = undefined
     fireEvent.click(within(prompt).getByRole('button', { name: 'Google로 계속' }))
     expect(request).toHaveBeenCalledTimes(1)
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
@@ -383,7 +383,7 @@ describe('saving with an expired login', () => {
     await tabs()
     await tick()
     await fillCash('새 통장')
-    google.state.fail.raw = 401
+    google.state.fail.commit = 401
     await save()
     const prompt = await screen.findByRole('dialog', { name: '다시 로그인' })
     request.mockRejectedValueOnce(new Error('로그인 창이 닫혔어요.'))

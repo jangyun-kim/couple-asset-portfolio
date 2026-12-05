@@ -190,6 +190,8 @@ export function StoreProvider({ repository, account, exit, today, children }: St
     motion: 'soft',
   })
   const queue = useRef<Promise<unknown>>(Promise.resolve())
+  /** 끝나지 않은 저장과 불러오기의 수 */
+  const busy = useRef(0)
   const [quotesLoading, setQuotesLoading] = useState(false)
   const settling = useRef<{ generation: number; timers: ReturnType<typeof setTimeout>[] }>({ generation: 0, timers: [] })
   const alive = useRef(true)
@@ -264,7 +266,10 @@ export function StoreProvider({ repository, account, exit, today, children }: St
 
   /** 저장과 불러오기를 부른 순서대로 하나씩 실행한다. 앞의 실패는 뒤를 막지 않는다. */
   const enqueue = useCallback(<T,>(kind: 'loading' | 'saving', task: () => Promise<T>): Promise<T> => {
-    const count = (step: number) => setPending((p) => ({ ...p, [kind]: p[kind] + step }))
+    const count = (step: number) => {
+      busy.current += step
+      setPending((p) => ({ ...p, [kind]: p[kind] + step }))
+    }
     count(1)
     const result = queue.current.then(async () => {
       try {
@@ -282,9 +287,9 @@ export function StoreProvider({ repository, account, exit, today, children }: St
     return result
   }, [tokens])
 
-  /** 로그인 창을 열지 않고 불러온다. 탭이 아닌 곳에서도 부를 수 있다. */
+  /** 로그인 창을 열지 않고 불러온다. 탭이 아닌 곳에서도 부를 수 있다. quiet이면 실패를 화면에 알리지 않는다. */
   const reload = useCallback(
-    (signedIn?: Promise<unknown>) =>
+    (signedIn?: Promise<unknown>, quiet = false) =>
       enqueue('loading', async () => {
         await signedIn
         try {
@@ -296,7 +301,7 @@ export function StoreProvider({ repository, account, exit, today, children }: St
           setProblem(null)
           settleLater()
         } catch (error) {
-          if (!(error instanceof AuthRequiredError)) setProblem(problemOf(error))
+          if (!quiet && !(error instanceof AuthRequiredError)) setProblem(problemOf(error))
           throw error
         }
       }),
@@ -384,6 +389,16 @@ export function StoreProvider({ repository, account, exit, today, children }: St
     }
     window.addEventListener('online', again)
     return () => window.removeEventListener('online', again)
+  }, [tokens, reload])
+
+  // 화면으로 돌아오면 다른 사람의 변경이 보이게 조용히 다시 불러온다. 저장·불러오기 중이면 그것이 최신 데이터를 가져온다.
+  useEffect(() => {
+    const visible = () => {
+      if (document.visibilityState !== 'visible' || !tokens?.peek() || busy.current > 0) return
+      reload(undefined, true).catch(() => {})
+    }
+    document.addEventListener('visibilitychange', visible)
+    return () => document.removeEventListener('visibilitychange', visible)
   }, [tokens, reload])
 
   const go = useCallback((r: Route) => {

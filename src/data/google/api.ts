@@ -8,22 +8,44 @@ const DRIVE = 'https://www.googleapis.com/drive/v3/files'
 
 export type Rows = unknown[][]
 
-type Kind = 'read' | 'write' | 'create' | 'invite' | 'find'
+export interface SheetProperties {
+  sheetId: number
+  title: string
+  rowCount: number
+  columnCount: number
+}
+
+export type GoogleApi = ReturnType<typeof createGoogleApi>
+
+type Kind = 'read' | 'write' | 'batch' | 'create' | 'invite' | 'find'
 
 const OFFLINE: Record<Kind, string> = {
   read: '불러오지 못했어요. 네트워크를 확인해 주세요.',
   write: '저장하지 못했어요. 네트워크를 확인하고 다시 시도해 주세요.',
+  batch: '저장하지 못했어요. 네트워크를 확인하고 다시 시도해 주세요.',
   create: '시트를 만들지 못했어요. 네트워크를 확인하고 다시 시도해 주세요.',
   invite: '초대하지 못했어요. 네트워크를 확인하고 다시 시도해 주세요.',
   find: '이미 만든 시트가 있는지 확인하지 못했어요. 네트워크를 확인하고 다시 눌러 주세요.',
 }
 
+/**
+ * spreadsheets.batchUpdate가 400으로 거절했다. 요청 전체가 적용되지 않았다.
+ * 같은 제목의 탭이 이미 있거나(잠금), 지우거나 쓸 탭이 없거나, 격자 밖을 쓰려 했을 때다. 응답 원문은 보지 않는다.
+ */
+export class BatchRejectedError extends RequestError {
+  override name = 'BatchRejectedError'
+  constructor(message = '그사이 시트가 바뀌어 저장하지 못했어요. 다시 시도해 주세요.') {
+    super(message)
+  }
+}
+
 function failure(status: number, kind: Kind): Error {
+  if (kind === 'batch' && status === 400) return new BatchRejectedError()
   if (kind === 'find') return new RequestError(`이미 만든 시트가 있는지 확인하지 못했어요(${status}). 잠시 후 다시 눌러 주세요.`)
   if (kind === 'create' && status === 403) return new PermissionError('시트를 만들 수 없어요. 로그인할 때 파일 접근 권한을 허용했는지 확인해 주세요.')
   if (kind === 'invite' && status === 400) return new RequestError('이 이메일은 초대할 수 없어요. Google 계정 이메일인지 확인해 주세요.')
   if (kind === 'invite' && (status === 403 || status === 404)) return new PermissionError('이 시트를 공유할 권한이 없어요.')
-  if (kind === 'write' && status === 403) return new PermissionError()
+  if ((kind === 'write' || kind === 'batch') && status === 403) return new PermissionError()
   if (kind === 'read' && (status === 403 || status === 404)) return new SheetAccessError()
   if (kind === 'read' && status === 400) return new SheetDataError('시트의 구성이 앱과 달라 읽지 못했어요. 탭을 지우거나 이름을 바꿨는지 확인해 주세요.')
   const reason = status === 429 ? '요청이 많아요. 잠시 후 다시 시도해 주세요.' : `Google 요청이 실패했어요(${status}). 잠시 후 다시 시도해 주세요.`
@@ -83,6 +105,11 @@ export function createGoogleApi(sheetId: string, tokens: TokenProvider, fetchFn:
     await send(`${SHEETS}/${id}/values:batchUpdate`, 'write', { valueInputOption: input, data })
   }
 
+  /** 요청들을 한 번에 보낸다. Sheets는 하나라도 틀리면 아무것도 적용하지 않는다(400, BatchRejectedError). */
+  const batch = async (requests: object[]): Promise<void> => {
+    await send(`${SHEETS}/${id}:batchUpdate`, 'batch', { requests })
+  }
+
   const SCRATCH = `${LOOKUP_TAB}!A1:C1`
 
   return {
@@ -91,12 +118,38 @@ export function createGoogleApi(sheetId: string, tokens: TokenProvider, fetchFn:
     /** 식이 든 칸은 계산값 대신 식으로 읽는다. */
     readFormulas: <T extends Tab>(tabs: readonly T[]) => read(tabs, 'FORMULA'),
 
-    /** 여러 탭을 A1부터 한 번의 요청으로 덮어쓴다. */
-    write: (input: 'RAW' | 'USER_ENTERED', tabs: { tab: Tab; values: Rows }[]) =>
-      write(
-        input,
-        tabs.map(({ tab, values }) => ({ range: `${tab}!A1`, values })),
-      ),
+    /** 범위 하나의 행(계산값). 탭이 없으면(400) null. */
+    async readRange(range: string): Promise<Rows | null> {
+      try {
+        return (await read([range], 'UNFORMATTED_VALUE'))[range]
+      } catch (error) {
+        if (error instanceof SheetDataError) return null
+        throw error
+      }
+    },
+
+    /** 모든 탭의 sheetId·제목·격자 크기. 응답이 온전하지 않으면 실패한다. */
+    async sheets(): Promise<SheetProperties[]> {
+      const fields = 'sheets.properties(sheetId,title,gridProperties(rowCount,columnCount))'
+      const result = (await send(`${SHEETS}/${id}?fields=${encodeURIComponent(fields)}`, 'read')) as {
+        sheets?: { properties?: { sheetId?: unknown; title?: unknown; gridProperties?: { rowCount?: unknown; columnCount?: unknown } } }[]
+      } | null
+      const list = Array.isArray(result?.sheets) ? result.sheets : null
+      // 첫 탭의 sheetId 0은 응답에서 빠질 수 있다.
+      const parsed = list?.map((sheet) => ({
+        sheetId: sheet?.properties?.sheetId ?? 0,
+        title: sheet?.properties?.title,
+        rowCount: sheet?.properties?.gridProperties?.rowCount,
+        columnCount: sheet?.properties?.gridProperties?.columnCount,
+      }))
+      const whole = (v: unknown): v is number => Number.isInteger(v) && (v as number) >= 0
+      if (!parsed?.every((s) => whole(s.sheetId) && typeof s.title === 'string' && whole(s.rowCount) && whole(s.columnCount))) {
+        throw new RequestError('Google의 응답을 읽지 못했어요. 다시 시도해 주세요.')
+      }
+      return parsed as SheetProperties[]
+    },
+
+    batch,
 
     /** 시세 확인 칸(A1:C1). 확인 탭이 없으면(400) null. */
     async readScratch(render: 'UNFORMATTED_VALUE' | 'FORMULA'): Promise<unknown[] | null> {
@@ -112,11 +165,7 @@ export function createGoogleApi(sheetId: string, tokens: TokenProvider, fetchFn:
       write(input, [{ range: `${LOOKUP_TAB}!A1`, values: [[...row]] }]),
 
     /** 숨긴 확인 탭을 더한다. 있던 탭은 바뀌지 않는다. */
-    async addScratch(): Promise<void> {
-      await send(`${SHEETS}/${id}:batchUpdate`, 'write', {
-        requests: [{ addSheet: { properties: { title: LOOKUP_TAB, hidden: true } } }],
-      })
-    },
+    addScratch: () => batch([{ addSheet: { properties: { title: LOOKUP_TAB, hidden: true } } }]),
 
     /** 편집할 수 있다고 확인될 때만 true. Drive가 파일을 보여주지 않으면(403·404) false. */
     async canEdit(): Promise<boolean> {

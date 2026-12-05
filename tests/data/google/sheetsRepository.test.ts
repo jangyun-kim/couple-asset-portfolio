@@ -3,10 +3,10 @@ import { cache } from '../../../src/data/cache'
 import { DEMO } from '../../../src/data/demoData'
 import { findSheetIssues, TABS, toRows } from '../../../src/data/google/schema'
 import { createSheetsRepository } from '../../../src/data/google/sheetsRepository'
-import { AuthRequiredError, PermissionError, RequestError, SheetAccessError, SheetDataError } from '../../../src/data/repository'
+import { AuthRequiredError, BusyError, PermissionError, RequestError, SheetAccessError, SheetDataError } from '../../../src/data/repository'
 import { RuleError } from '../../../src/domain/mutations'
 import type { Asset, Portfolio, StockAsset } from '../../../src/domain/types'
-import { fakeGoogle, fakeTokens, PRICES, SHEET_ID, TOKEN, typedFormula } from './fakeGoogle'
+import { fakeGoogle, fakeTokens, LOCK, PRICES, SHEET_ID, TOKEN, typedFormula, type SheetRequest } from './fakeGoogle'
 
 const SEED: Portfolio = {
   ...DEMO,
@@ -17,10 +17,31 @@ const SEED: Portfolio = {
 const NEW: Asset = { id: 'asset-new', ownerId: 'owner-me', category: 'cash', kind: '입출금', name: '새 통장', memo: '', amount: 1000 }
 const samsung = SEED.assets[0] as StockAsset
 
-function setup(seed: Portfolio = SEED) {
+const noWait = async (_ms: number) => {}
+
+function setup(seed: Portfolio = SEED, now: () => number = () => 1_000_000) {
   const google = fakeGoogle(seed)
   const tokens = fakeTokens()
-  return { google, tokens, repo: createSheetsRepository(SHEET_ID, tokens, google.fetchFn) }
+  return { google, tokens, repo: createSheetsRepository(SHEET_ID, tokens, google.fetchFn, noWait, now) }
+}
+
+type Google = ReturnType<typeof fakeGoogle>
+
+/** 데이터를 쓴 batchUpdate 요청들 */
+const commits = (google: Google) => google.batches().filter((requests) => requests.some((r) => r.updateCells) && requests.at(-1)?.deleteSheet)
+const lastCommit = (google: Google) => commits(google).at(-1)!
+
+/** 한 탭에 보낸 updateCells */
+function cellsOf(google: Google, tab: string, requests: SheetRequest[] = lastCommit(google)) {
+  const sheetId = google.grid(tab)!.sheetId
+  return requests.find((r) => r.updateCells?.start.sheetId === sheetId)?.updateCells
+}
+
+/** 데이터 탭에 아무것도 쓰지 않았고 잠금도 남지 않았다. */
+function untouched(google: Google) {
+  expect(google.written()).toEqual([])
+  expect(google.lock()).toBeUndefined()
+  expect(google.calls.some((c) => c.url.pathname.endsWith('values:batchUpdate'))).toBe(false)
 }
 
 const caught = (promise: Promise<unknown>) =>
@@ -178,19 +199,39 @@ describe('apply', () => {
     expect(cache.read(SHEET_ID)).toBeNull()
   })
 
-  it('writes only the changed tab, as RAW, in one request', async () => {
+  it('writes only the changed tab as text, and releases the lock, in one request', async () => {
     const { google, repo } = setup()
     const asset: Asset = { ...NEW, name: '=IMPORTXML("x")', memo: '+82' }
     const next = await repo.apply({ type: 'saveAsset', asset })
     expect(next.assets.at(-1)).toEqual(asset)
-    expect(google.writes()).toHaveLength(1)
-    const [write] = google.writes()
-    expect(write!.method).toBe('POST')
-    expect(write!.url.pathname).toBe(`/v4/spreadsheets/${SHEET_ID}/values:batchUpdate`)
-    expect(write!.body!.valueInputOption).toBe('RAW')
+    expect(commits(google)).toHaveLength(1)
+    const write = google.writes().find((c) => c.body?.requests === lastCommit(google))!
+    expect(write.method).toBe('POST')
+    expect(write.url.pathname).toBe(`/v4/spreadsheets/${SHEET_ID}:batchUpdate`)
+    expect(google.calls.some((c) => c.url.pathname.endsWith('values:batchUpdate'))).toBe(false)
     expect(google.written()).toEqual(['assets'])
+    const lockId = google.batches()[0]![0].addSheet.properties.sheetId
+    expect(lastCommit(google).at(-1)).toEqual({ deleteSheet: { sheetId: lockId } })
+    const sent = cellsOf(google, 'assets')
+    expect(sent.start).toEqual({ sheetId: google.grid('assets')!.sheetId, rowIndex: 0, columnIndex: 0 })
+    expect(sent.fields).toBe('userEnteredValue')
+    expect(sent.rows.at(-1).values).toContainEqual({ userEnteredValue: { stringValue: '=IMPORTXML("x")' } })
+    expect(sent.rows.at(-1).values).toContainEqual({ userEnteredValue: { stringValue: '+82' } })
+    expect(sent.rows.at(-1).values).toContainEqual({ userEnteredValue: { numberValue: 1000 } })
+    expect(sent.rows.at(-1).values).toContainEqual({})
     expect(google.rows('assets').at(-1)).toContain('=IMPORTXML("x")')
+    expect(google.lock()).toBeUndefined()
     expect(cache.read(SHEET_ID)).toEqual(next)
+  })
+
+  it('checks the permission before taking the lock', async () => {
+    const { google, repo } = setup()
+    await repo.apply({ type: 'saveAsset', asset: NEW })
+    const role = google.calls.findIndex((c) => c.url.hostname === 'www.googleapis.com')
+    const lock = google.calls.findIndex((c) => c.body?.requests)
+    const read = google.calls.findIndex((c) => c.url.pathname.endsWith('values:batchGet'))
+    expect(role).toBeLessThan(lock)
+    expect(lock).toBeLessThan(read)
   })
 
   it('reads the latest data before changing it', async () => {
@@ -207,7 +248,7 @@ describe('apply', () => {
     await repo.apply({ type: 'saveAsset', asset: NEW })
     await repo.apply({ type: 'saveAsset', asset: NEW })
     expect(ids(google.rows('assets')).filter((id) => id === NEW.id)).toHaveLength(1)
-    expect(google.writes().filter((c) => c.body!.valueInputOption === 'RAW')).toHaveLength(1)
+    expect(google.written()).toEqual(['assets'])
   })
 
   it('runs overlapping saves one after another', async () => {
@@ -229,10 +270,10 @@ describe('apply', () => {
     const { google, repo } = setup()
     const before = google.rows('assets').length
     await repo.apply({ type: 'delete', target: 'asset', id: 'asset-deposit' })
-    const sent = google.writes()[0]!.body!.data[0]!.values
+    const sent: { values: unknown[] }[] = cellsOf(google, 'assets').rows
     expect(sent).toHaveLength(before)
-    expect(sent.at(-1)!.every((c) => c === '')).toBe(true)
-    expect(sent.at(-1)).toHaveLength(sent[0]!.length)
+    expect(sent.at(-1)!.values.every((c) => JSON.stringify(c) === '{}')).toBe(true)
+    expect(sent.at(-1)!.values).toHaveLength(sent[0]!.values.length)
     expect(google.rows('assets')).toHaveLength(before - 1)
     expect(findSheetIssues(google.sheet)).toEqual([])
   })
@@ -240,7 +281,9 @@ describe('apply', () => {
   it('writes several changed tabs in one request', async () => {
     const { google, repo } = setup()
     await repo.apply({ type: 'delete', target: 'schedule', id: 'schedule-1' })
-    expect(google.writes()).toHaveLength(1)
+    expect(commits(google)).toHaveLength(1)
+    expect(cellsOf(google, 'schedules')).toBeDefined()
+    expect(cellsOf(google, 'checks')).toBeDefined()
     expect(google.written()).toEqual(['schedules', 'checks'])
     expect(google.rows('schedules')).toHaveLength(1)
     expect(google.rows('checks')).toHaveLength(1)
@@ -253,16 +296,17 @@ describe('apply', () => {
     expect(google.written()).toEqual(['assets'])
   })
 
-  it('writes nothing when nothing changes', async () => {
+  it('writes nothing when nothing changes, and still releases the lock', async () => {
     const { google, repo } = setup()
     await repo.apply({ type: 'delete', target: 'asset', id: 'ghost' })
-    expect(google.writes()).toEqual([])
+    untouched(google)
+    expect(commits(google)).toEqual([])
   })
 
   it('does not write when a rule is broken', async () => {
     const { google, repo } = setup()
     await expect(repo.apply({ type: 'delete', target: 'owner', id: 'owner-me' })).rejects.toThrow('사용 중인 명의')
-    expect(google.writes()).toEqual([])
+    untouched(google)
   })
 
   it('refuses to rewrite a tab with content it could not read, naming tab and row', async () => {
@@ -273,7 +317,7 @@ describe('apply', () => {
     expect(error).toMatchObject({ tab: 'assets', row: 6 })
     expect(error.message).toContain('assets')
     expect(error.message).toContain('6행')
-    expect(google.writes()).toEqual([])
+    untouched(google)
     expect(cache.read(SHEET_ID)).toBeNull()
   })
 
@@ -281,14 +325,14 @@ describe('apply', () => {
     const { google, repo } = setup()
     google.sheet.checks[1]!.push('메모')
     await expect(repo.apply({ type: 'delete', target: 'schedule', id: 'schedule-1' })).rejects.toBeInstanceOf(SheetDataError)
-    expect(google.writes()).toEqual([])
+    untouched(google)
   })
 
   it('refuses to add to a tab with a changed header', async () => {
     const { google, repo } = setup()
     google.sheet.loans[0]![0] = '번호'
     await expect(repo.apply({ type: 'saveLoan', loan: { ...SEED.loans[0]!, id: 'loan-new' } })).rejects.toBeInstanceOf(SheetDataError)
-    expect(google.writes()).toEqual([])
+    untouched(google)
   })
 
   it.each([
@@ -303,7 +347,7 @@ describe('apply', () => {
     expect(error).toBeInstanceOf(SheetDataError)
     expect(error).toMatchObject({ tab: 'assets', row: 6 })
     expect(error.message).toContain('6행')
-    expect(google.writes()).toEqual([])
+    untouched(google)
     expect(google.sheet.assets[5]![12]).toBe(cell)
   })
 
@@ -311,7 +355,7 @@ describe('apply', () => {
     const { google, repo } = setup()
     google.sheet.checks[1]![1] = typedFormula('=0+1', 1)
     await expect(repo.apply({ type: 'delete', target: 'schedule', id: 'schedule-1' })).rejects.toMatchObject({ tab: 'checks', row: 2 })
-    expect(google.writes()).toEqual([])
+    untouched(google)
   })
 
   it('notices a formula that shows nothing', async () => {
@@ -319,7 +363,7 @@ describe('apply', () => {
     google.sheet.loans.push([typedFormula('=IF(FALSE,1,"")', '')])
     const row = google.sheet.loans.length
     await expect(repo.apply({ type: 'delete', target: 'loan', id: 'loan-credit' })).rejects.toMatchObject({ tab: 'loans', row })
-    expect(google.writes()).toEqual([])
+    untouched(google)
   })
 
   it('leaves a formula in a tab it does not write', async () => {
@@ -354,7 +398,7 @@ describe('apply', () => {
     google.sheet.loans[1]![1] = 'owner-extra'
     google.sheet.loans[1]![5] = '모름'
     await expect(repo.apply({ type: 'delete', target: 'owner', id: 'owner-extra' })).rejects.toBeInstanceOf(SheetDataError)
-    expect(google.writes()).toEqual([])
+    untouched(google)
   })
 
   it.each([
@@ -367,7 +411,7 @@ describe('apply', () => {
   ] as [string, Asset][])('refuses a value that would not survive a reload: %s', async (_, asset) => {
     const { google, repo } = setup()
     await expect(repo.apply({ type: 'saveAsset', asset })).rejects.toBeInstanceOf(SheetDataError)
-    expect(google.writes()).toEqual([])
+    untouched(google)
   })
 
   it('accepts empty or undefined optional values', async () => {
@@ -382,21 +426,36 @@ describe('apply', () => {
     [401, AuthRequiredError],
     [500, RequestError],
     ['offline', RequestError],
-  ] as const)('rejects a failed write (%s) and leaves the cache alone', async (reply, type) => {
+  ] as const)('rejects a failed write (%s), leaves the cache alone and tries to release the lock', async (reply, type) => {
     const { google, repo } = setup()
     const before = await repo.load()
-    google.state.fail = { raw: reply }
+    google.state.fail = { commit: reply }
     const error = await caught(repo.apply({ type: 'saveAsset', asset: NEW }))
     expect(error).toBeInstanceOf(type)
     if (reply === 403) expect(error).not.toBeInstanceOf(AuthRequiredError)
     expect(error.message).toMatch(reply === 401 ? /.*/ : /[가-힣]/)
+    expect(error.message).not.toContain(TOKEN)
     expect(cache.read(SHEET_ID)).toEqual(before)
-    expect(google.writes().map((c) => c.body!.valueInputOption)).toEqual(['RAW'])
+    expect(google.written()).toEqual([])
+    // 401은 토큰을 버리므로 해제를 보낼 수 없다. 다음 저장이 먼저 지운다.
+    if (reply !== 401) expect(google.lock()).toBeUndefined()
+  })
+
+  it('removes a lock it could not release before the next save', async () => {
+    const { google, tokens, repo } = setup()
+    google.state.fail = { commit: 401 }
+    await expect(repo.apply({ type: 'saveAsset', asset: NEW })).rejects.toBeInstanceOf(AuthRequiredError)
+    expect(google.lock()).toBeDefined()
+    google.state.fail = {}
+    tokens.token = TOKEN
+    await repo.apply({ type: 'saveAsset', asset: NEW })
+    expect(google.written()).toEqual(['assets'])
+    expect(google.lock()).toBeUndefined()
   })
 
   it('keeps working after a failed save', async () => {
     const { google, repo } = setup()
-    google.state.fail = { raw: 500 }
+    google.state.fail = { commit: 500 }
     await expect(repo.apply({ type: 'saveAsset', asset: NEW })).rejects.toThrow()
     google.state.fail = {}
     expect((await repo.apply({ type: 'saveAsset', asset: NEW })).assets).toHaveLength(SEED.assets.length + 1)
@@ -405,13 +464,15 @@ describe('apply', () => {
 
 describe('apply and quotes', () => {
   const hynix: StockAsset = { ...samsung, ticker: '000660' }
-  const options = (google: ReturnType<typeof fakeGoogle>) => google.writes().map((c) => c.body!.valueInputOption)
 
-  it('writes data first, then formulas in a separate USER_ENTERED request', async () => {
+  it('writes data and formulas in the same request', async () => {
     const { google, repo } = setup()
     const next = await repo.apply({ type: 'saveAsset', asset: hynix })
-    expect(options(google)).toEqual(['RAW', 'USER_ENTERED'])
-    expect(google.writes()[1]!.body!.data.map((d) => d.range)).toEqual(['quotes!A1'])
+    expect(commits(google)).toHaveLength(1)
+    expect(google.written()).toEqual(['assets', 'quotes'])
+    expect(google.calls.some((c) => c.url.pathname.endsWith('values:batchUpdate'))).toBe(false)
+    const quotes: { values: Record<string, Record<string, unknown>>[] }[] = cellsOf(google, 'quotes').rows
+    expect(quotes.flatMap((r) => r.values).some((c) => c.userEnteredValue?.formulaValue === '=IFERROR(GOOGLEFINANCE("KRX:000660","price"),"")')).toBe(true)
     expect(google.rows('quotes').flat().join()).toContain('KRX:000660')
     // 저장은 새 식의 계산을 기다리지 않는다. 새 시세는 settle이 다시 읽어 채운다.
     expect(next.quotes).not.toHaveProperty('asset-samsung')
@@ -422,26 +483,41 @@ describe('apply and quotes', () => {
     expect(settled!.assets[0]).toEqual(hynix)
   })
 
+  it('sends text beginning with = as text and only the quote formulas as formulas', async () => {
+    const { google, repo } = setup()
+    await repo.apply({ type: 'saveAsset', asset: { ...hynix, name: '=1+1', memo: '=SUM(A1)' } })
+    const formulas = lastCommit(google)
+      .flatMap((r) => (r.updateCells ? r.updateCells.rows.flatMap((row: { values: Record<string, Record<string, unknown>>[] }) => row.values) : []))
+      .filter((c: Record<string, Record<string, unknown>>) => c.userEnteredValue?.formulaValue !== undefined)
+    expect(formulas.length).toBeGreaterThan(0)
+    expect(formulas.every((c: Record<string, Record<string, unknown>>) => String(c.userEnteredValue!.formulaValue).startsWith('=IFERROR(GOOGLEFINANCE('))).toBe(true)
+    const assets: { values: Record<string, Record<string, unknown>>[] }[] = cellsOf(google, 'assets').rows
+    const row = assets.find((r) => r.values[0]?.userEnteredValue?.stringValue === hynix.id)!
+    expect(row.values[3]).toEqual({ userEnteredValue: { stringValue: '=1+1' } })
+    expect(row.values[5]).toEqual({ userEnteredValue: { stringValue: '=SUM(A1)' } })
+    expect((await repo.load()).assets[0]).toMatchObject({ name: '=1+1', memo: '=SUM(A1)' })
+  })
+
   it('blanks the quote row of a deleted stock', async () => {
     const { google, repo } = setup()
     const before = google.rows('quotes').length
     await repo.apply({ type: 'delete', target: 'asset', id: 'asset-voo' })
-    expect(google.writes()[1]!.body!.data[0]!.values).toHaveLength(before)
+    expect(cellsOf(google, 'quotes').rows).toHaveLength(before)
     expect(google.rows('quotes')).toHaveLength(before - 1)
   })
 
   it('leaves current formulas alone', async () => {
     const { google, repo } = setup()
     await repo.apply({ type: 'saveAsset', asset: { ...samsung, quantity: 1 } })
-    expect(options(google)).toEqual(['RAW'])
+    expect(google.written()).toEqual(['assets'])
   })
 
   it('regenerates a stale quotes tab even with issues', async () => {
     const { google, repo } = setup()
     google.sheet.quotes = [['broken'], ['x', 0], [], [], [], [], [], [], ['y', 1]]
     await repo.apply({ type: 'settings', monthlyExpense: 1 })
-    expect(options(google)).toEqual(['RAW', 'USER_ENTERED'])
-    expect(google.writes()[1]!.body!.data[0]!.values).toHaveLength(9)
+    expect(google.written()).toEqual(['settings', 'quotes'])
+    expect(cellsOf(google, 'quotes').rows).toHaveLength(9)
     expect(google.rows('quotes')).toEqual(toRows(SEED).quotes.map((r) => r.filter((c) => c !== '')))
   })
 
@@ -452,25 +528,12 @@ describe('apply and quotes', () => {
     expect(google.written()).toEqual(['settings'])
   })
 
-  it('reports the save as done when only the formulas fail, and repairs them next time', async () => {
+  it('writes neither data nor formulas when the request fails', async () => {
     const { google, repo } = setup()
-    google.state.fail = { formula: 500 }
-    const next = await repo.apply({ type: 'saveAsset', asset: hynix })
-    expect(next.assets[0]).toEqual(hynix)
-    expect(next.quotes).not.toHaveProperty('asset-samsung')
-    expect(cache.read(SHEET_ID)).toEqual(next)
-    expect((await repo.load()).quotes).not.toHaveProperty('asset-samsung')
-
-    google.state.fail = {}
-    await repo.apply({ type: 'saveAsset', asset: hynix })
-    expect((await repo.load()).quotes['asset-samsung']).toBe(190_000)
-  })
-
-  it('does not write formulas when the data write failed', async () => {
-    const { google, repo } = setup()
-    google.state.fail = { raw: 500 }
+    google.state.fail = { commit: 500 }
     await expect(repo.apply({ type: 'saveAsset', asset: hynix })).rejects.toThrow()
-    expect(options(google)).toEqual(['RAW'])
+    expect(google.written()).toEqual([])
+    expect(repo.quotesPending!()).toBe(false)
   })
 })
 
@@ -512,13 +575,6 @@ describe('settle after new quote formulas', () => {
     const before = reads(google)
     expect(await repo.settle!()).toBeNull()
     expect(reads(google)).toBe(before)
-  })
-
-  it('does not wait when the formula write failed', async () => {
-    const { google, repo } = setup()
-    google.state.fail = { formula: 500 }
-    await repo.apply({ type: 'saveAsset', asset: hynix })
-    expect(repo.quotesPending!()).toBe(false)
   })
 
   it('does not rewrite the cache after logout', async () => {
@@ -571,12 +627,144 @@ describe('a sheet made before the email and region columns', () => {
     expect(findSheetIssues(google.sheet)).toEqual([])
   })
 
+  it('widens a grid that ends at the old last column and keeps the values', async () => {
+    const { google, repo } = oldSheet()
+    google.grid('assets')!.columnCount = 15
+    const before = google.rows('assets').map((r) => r.slice(0, 15))
+    await repo.apply({ type: 'saveAsset', asset: { ...NEW, region: '서울' } })
+    const assetsId = google.grid('assets')!.sheetId
+    expect(lastCommit(google)[0]).toEqual({ appendDimension: { sheetId: assetsId, dimension: 'COLUMNS', length: 1 } })
+    expect(google.grid('assets')!.columnCount).toBe(16)
+    const after = google.rows('assets')
+    expect(after[0]).toEqual([...(before[0] as string[]), 'region'])
+    before.slice(1).forEach((row, i) => expect(after[i + 1]!.slice(0, row.length)).toEqual(row))
+    expect(after.at(-1)!.at(-1)).toBe('서울')
+  })
+
   it('does not overwrite values under the blank header', async () => {
     const { google, repo } = oldSheet()
     google.sheet.assets[2]![15] = '메모'
     const error = await caught(repo.apply({ type: 'saveAsset', asset: NEW }))
     expect(error).toBeInstanceOf(SheetDataError)
     expect(error).toMatchObject({ tab: 'assets', row: 3 })
-    expect(google.writes()).toEqual([])
+    untouched(google)
+  })
+})
+
+describe('saving under a sheet lock', () => {
+  const other: Asset = { ...NEW, id: 'asset-other', name: '다른 통장' }
+
+  it('lets two people save different assets at once without losing either', async () => {
+    const google = fakeGoogle(SEED)
+    const yieldWait = () => new Promise<void>((resolve) => setTimeout(resolve, 0))
+    const a = createSheetsRepository(SHEET_ID, fakeTokens(), google.fetchFn, yieldWait, () => 1_000_000)
+    const b = createSheetsRepository(SHEET_ID, fakeTokens(), google.fetchFn, yieldWait, () => 1_000_000)
+    const results = await Promise.allSettled([a.apply({ type: 'saveAsset', asset: NEW }), b.apply({ type: 'saveAsset', asset: other })])
+    const saved = ids(google.rows('assets'))
+    results.forEach((result, i) => {
+      const id = [NEW.id, other.id][i]
+      if (result.status === 'fulfilled') expect(saved).toContain(id)
+      else expect(result.reason).toBeInstanceOf(BusyError)
+    })
+    expect(results.some((r) => r.status === 'fulfilled')).toBe(true)
+    expect(google.lock()).toBeUndefined()
+  })
+
+  it('both land when the second waits for the first', async () => {
+    const google = fakeGoogle(SEED)
+    let first!: Promise<unknown>
+    let second!: Promise<Portfolio>
+    const a = createSheetsRepository(SHEET_ID, fakeTokens(), google.fetchFn, noWait, () => 1_000_000)
+    const b = createSheetsRepository(SHEET_ID, fakeTokens(), google.fetchFn, () => first.then(() => {}), () => 1_000_000)
+    // A가 잠근 뒤 읽기 전에 B가 저장을 시작한다.
+    google.state.before.read = async () => {
+      second = b.apply({ type: 'saveAsset', asset: other })
+    }
+    first = a.apply({ type: 'saveAsset', asset: NEW })
+    await first
+    const done = await second
+    expect(done.assets.map((x) => x.id)).toEqual(expect.arrayContaining([NEW.id, other.id]))
+    expect(ids(google.rows('assets'))).toEqual(expect.arrayContaining([NEW.id, other.id]))
+    expect(google.lock()).toBeUndefined()
+  })
+
+  it('fails as busy when someone took over the lock after it read, leaving their change', async () => {
+    const google = fakeGoogle(SEED)
+    const a = createSheetsRepository(SHEET_ID, fakeTokens(), google.fetchFn, noWait, () => 0)
+    const b = createSheetsRepository(SHEET_ID, fakeTokens(), google.fetchFn, noWait, () => 61_000)
+    google.state.before.commit = () => b.apply({ type: 'saveAsset', asset: other })
+    const error = await caught(a.apply({ type: 'saveAsset', asset: NEW }))
+    expect(error).toBeInstanceOf(BusyError)
+    expect(error.message).toBe('다른 사람이 저장하는 중이에요. 잠시 후 다시 눌러 주세요.')
+    const saved = ids(google.rows('assets'))
+    expect(saved).toContain(other.id)
+    expect(saved).not.toContain(NEW.id)
+    expect(google.lock()).toBeUndefined()
+  })
+
+  it.each([
+    [59_000, false],
+    [61_000, true],
+  ])('treats a lock left %sms ago as %s stale', async (age, stale) => {
+    const { google, repo } = setup(SEED, () => 1_000_000)
+    google.sheet[LOCK] = [[1_000_000 - age]]
+    const result = repo.apply({ type: 'saveAsset', asset: NEW })
+    if (stale) {
+      await result
+      expect(ids(google.rows('assets'))).toContain(NEW.id)
+      expect(google.lock()).toBeUndefined()
+    } else {
+      await expect(result).rejects.toBeInstanceOf(BusyError)
+      expect(google.written()).toEqual([])
+      expect(google.lock()).toEqual([[1_000_000 - age]])
+    }
+  })
+
+  it('reads only after it holds the lock', async () => {
+    const { google, repo } = setup()
+    google.state.before.read = async () => expect(google.lock()).toEqual([[1_000_000]])
+    await repo.apply({ type: 'saveAsset', asset: NEW })
+  })
+
+  it.each([
+    ['refused data', (google: Google): void => {
+      google.sheet.assets[5]![12] = '2,500만원'
+    }, SheetDataError],
+    ['a lost connection while reading', (google: Google): void => {
+      google.state.fail.read = 'offline'
+    }, RequestError],
+    ['a lost connection while writing', (google: Google): void => {
+      google.state.fail.commit = 'offline'
+    }, RequestError],
+  ] as const)('leaves no lock behind after %s', async (_, prepare, type) => {
+    const { google, repo } = setup()
+    prepare(google)
+    await expect(repo.apply({ type: 'saveAsset', asset: NEW })).rejects.toBeInstanceOf(type)
+    expect(google.written()).toEqual([])
+    expect(google.lock()).toBeUndefined()
+    expect(google.batches().at(-1)).toEqual([{ deleteSheet: { sheetId: google.batches()[0]![0].addSheet.properties.sheetId } }])
+  })
+
+  it('saves past the 1000 rows of a new tab by growing the grid in the same request', async () => {
+    const many: Asset[] = Array.from({ length: 999 }, (_, i) => ({ ...NEW, id: `asset-${i}`, name: `통장 ${i}` }))
+    const { google, repo } = setup({ ...SEED, assets: many })
+    expect(google.rows('assets')).toHaveLength(1000)
+    expect(google.grid('assets')!.rowCount).toBe(1000)
+    await repo.apply({ type: 'saveAsset', asset: NEW })
+    const assetsId = google.grid('assets')!.sheetId
+    expect(lastCommit(google)[0]).toEqual({ appendDimension: { sheetId: assetsId, dimension: 'ROWS', length: 1 } })
+    expect(google.rows('assets')).toHaveLength(1001)
+    expect(ids(google.rows('assets')).at(-1)).toBe(NEW.id)
+  })
+
+  it('refuses a grid it cannot write and fails without writing anything', async () => {
+    const { google, repo } = setup()
+    // 다른 사람이 그사이 시트에서 행을 지워 격자가 줄었다.
+    google.state.before.commit = async () => {
+      google.grid('assets')!.rowCount = 2
+    }
+    await expect(repo.apply({ type: 'saveAsset', asset: NEW })).rejects.toBeInstanceOf(RequestError)
+    expect(google.written()).toEqual([])
+    expect(google.lock()).toBeUndefined()
   })
 })

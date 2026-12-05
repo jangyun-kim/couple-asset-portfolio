@@ -306,6 +306,103 @@ describe('store', () => {
     })
   })
 
+  describe('coming back to the screen', () => {
+    function counted(token: string | null) {
+      const base = createDemoRepository(DEMO, '2026-12-02')
+      const loads = { count: 0 }
+      const repository: Repository = {
+        ...base,
+        load: () => {
+          loads.count += 1
+          return base.load()
+        },
+      }
+      const tokens = { peek: () => token, request: vi.fn(async () => 'token'), signOut() {} }
+      const account = { tokens, cached: DEMO, invited: false, role: 'editor', rememberRole() {} } as unknown as Account
+      return { repository, account, loads, tokens }
+    }
+
+    async function show(repository: Repository, account: Account) {
+      const ref = { current: null as unknown as Store }
+      function Probe() {
+        ref.current = useStore()
+        return <p>ready</p>
+      }
+      render(
+        <ToastProvider>
+          <StoreProvider repository={repository} account={account} today="2026-12-02">
+            <Probe />
+          </StoreProvider>
+        </ToastProvider>,
+      )
+      await screen.findByText('ready')
+      await tick()
+      return ref
+    }
+
+    const becomeVisible = async () => {
+      Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true })
+      await act(async () => {
+        document.dispatchEvent(new Event('visibilitychange'))
+      })
+      await tick()
+    }
+
+    afterEach(() => {
+      Reflect.deleteProperty(document, 'visibilityState')
+    })
+
+    it('reloads quietly once when the screen becomes visible with a login', async () => {
+      const { repository, account, loads, tokens } = counted('token')
+      const store = await show(repository, account)
+      const before = loads.count
+      await becomeVisible()
+      expect(loads.count).toBe(before + 1)
+      expect(tokens.request).not.toHaveBeenCalled()
+      expect(store.current.problem).toBeNull()
+    })
+
+    it('does not reload without a login', async () => {
+      const { repository, account, loads, tokens } = counted(null)
+      await show(repository, account)
+      const before = loads.count
+      await becomeVisible()
+      expect(loads.count).toBe(before)
+      expect(tokens.request).not.toHaveBeenCalled()
+    })
+
+    it('does not reload while hidden or while a save is running', async () => {
+      const { repository, account, loads } = counted('token')
+      let release!: () => void
+      const gate = new Promise<void>((r) => (release = r))
+      const slow: Repository = { ...repository, apply: async (m) => (await gate, repository.apply(m)) }
+      const store = await show(slow, account)
+      const before = loads.count
+      Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true })
+      await act(async () => {
+        document.dispatchEvent(new Event('visibilitychange'))
+      })
+      expect(loads.count).toBe(before)
+      let saving!: Promise<void>
+      act(() => {
+        saving = store.current.mutate({ type: 'saveAsset', asset: cash })
+      })
+      await becomeVisible()
+      expect(loads.count).toBe(before)
+      release()
+      await act(() => saving)
+    })
+
+    it('stays silent when the quiet reload fails', async () => {
+      const { repository, account } = counted('token')
+      const store = await show(repository, account)
+      repository.load = () => Promise.reject(new Error('offline'))
+      await becomeVisible()
+      expect(store.current.problem).toBeNull()
+      expect(screen.getByRole('status')).toHaveTextContent(/^$/)
+    })
+  })
+
   it('falls back to all when the selected owner disappears', async () => {
     const store = await setup()
     await act(() => store.current.mutate({ type: 'saveOwner', owner: { id: 'o4', name: '새 명의' } }))
