@@ -153,11 +153,21 @@ const expenseRecord = (value: number): SheetRecord<'settings'> => ({ key: 'month
 
 const snapshotRecord = (s: Portfolio['snapshots'][number]): SheetRecord<'snapshots'> => ({ month: s.month, net: num(s.net) })
 
+/**
+ * trade 열의 머리글은 연결한 단지가 있을 때만 쓴다. 그전에는 빈 칸이라, 아직 이 열을 모르는 이전 버전의 앱도 저장할 수 있다.
+ * 열의 폭은 그대로 두어 마지막 연결을 풀면 시트에 남은 머리글과 값이 지워진다.
+ */
+function assetTable(assets: Asset[]): Cell[][] {
+  const rows = table('assets', assets.map(assetRecord))
+  if (!assets.some((a) => a.trade)) rows[0]![COLUMNS.assets.indexOf('trade')] = ''
+  return rows
+}
+
 /** 머리글을 포함한 탭별 행. quotes 탭은 식이고, 그 밖은 글과 수로 저장할 값이다. */
 export function toRows(p: Portfolio): Record<Tab, Cell[][]> {
   return {
     owners: table('owners', p.owners.map(ownerRecord)),
-    assets: table('assets', p.assets.map(assetRecord)),
+    assets: assetTable(p.assets),
     loans: table('loans', p.loans.map(loanRecord)),
     goals: table('goals', p.goals.map(goalRecord)),
     schedules: table('schedules', p.schedules.map(scheduleRecord)),

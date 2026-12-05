@@ -117,3 +117,42 @@ describe('forgetting trades', () => {
     expect(Object.keys(localStorage).filter((k) => k.startsWith('fund.trade.'))).toEqual([])
   })
 })
+
+describe('room taken on the device', () => {
+  const kept = () => Object.entries({ ...localStorage }).filter(([k]) => k.startsWith('fund.trade.'))
+  const size = () => kept().reduce((sum, [k, v]) => sum + k.length + String(v).length, 0)
+  const busy = () => fakeMolit({ '202611': Array.from({ length: 2000 }, () => item({})) })
+
+  it('stays within about a million characters however many big districts are read', { timeout: 30_000 }, async () => {
+    const trades = source(busy())
+    for (let i = 0; i < 14; i++) {
+      now += 1
+      await trades.months(String(11000 + i), ['202611'], '202612')
+    }
+    expect(size()).toBeLessThanOrEqual(1_000_000)
+    expect(kept().map(([k]) => k)).toContain('fund.trade.11013.202611')
+    expect(kept().length).toBeLessThan(14)
+  })
+
+  it('takes under sixty characters a deal and reads them back whole', async () => {
+    const molit = busy()
+    const trades = source(molit)
+    const first = await trades.months('11110', ['202611'], '202612')
+    expect(size()).toBeLessThan(2000 * 60)
+    const again = await trades.months('11110', ['202611'], '202612')
+    expect(again.deals).toEqual(first.deals)
+    expect(molit.calls).toHaveLength(2)
+  })
+
+  it('gives up what it kept when the storage is full, so other saves get room', async () => {
+    const molit = fakeMolit({ '202611': [item({})], '202610': [item({})] })
+    const trades = source(molit)
+    await trades.months('11110', ['202611'], '202612')
+    const spy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('full')
+    })
+    await trades.months('11110', ['202610'], '202612')
+    spy.mockRestore()
+    expect(kept()).toEqual([])
+  })
+})

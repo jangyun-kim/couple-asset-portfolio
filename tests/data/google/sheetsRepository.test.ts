@@ -6,7 +6,7 @@ import { createGoogleApi } from '../../../src/data/google/api'
 import { createSheetsRepository } from '../../../src/data/google/sheetsRepository'
 import { AuthRequiredError, BusyError, PermissionError, RequestError, SheetAccessError, SheetDataError } from '../../../src/data/repository'
 import { RuleError } from '../../../src/domain/mutations'
-import type { Asset, Portfolio, StockAsset } from '../../../src/domain/types'
+import type { AmountAsset, Asset, Portfolio, StockAsset } from '../../../src/domain/types'
 import { fakeGoogle, fakeTokens, LOCK, PRICES, SHEET_ID, TOKEN, typedFormula, type SheetRequest } from './fakeGoogle'
 
 const SEED: Portfolio = {
@@ -623,7 +623,7 @@ describe('a sheet made before the email and region columns', () => {
     const { google, repo } = oldSheet()
     await repo.apply({ type: 'saveAsset', asset: { ...NEW, region: '서울' } })
     expect(google.written()).toEqual(['assets'])
-    expect(google.rows('assets')[0]!.slice(-2)).toEqual(['region', 'trade'])
+    expect(google.rows('assets')[0]![15]).toBe('region')
     expect((await repo.load()).assets.at(-1)).toMatchObject({ id: 'asset-new', region: '서울' })
     expect(findSheetIssues(google.sheet)).toEqual([])
   })
@@ -637,7 +637,8 @@ describe('a sheet made before the email and region columns', () => {
     expect(lastCommit(google)[0]).toEqual({ appendDimension: { sheetId: assetsId, dimension: 'COLUMNS', length: 2 } })
     expect(google.grid('assets')!.columnCount).toBe(17)
     const after = google.rows('assets')
-    expect(after[0]).toEqual([...(before[0] as string[]), 'region', 'trade'])
+    expect(after[0]!.slice(0, 16)).toEqual([...(before[0] as string[]), 'region'])
+    expect(after[0]![16] ?? '').toBe('')
     before.slice(1).forEach((row, i) => expect(after[i + 1]!.slice(0, row.length)).toEqual(row))
     expect(after.at(-1)![15]).toBe('서울')
   })
@@ -1130,5 +1131,20 @@ describe('recording next to a quote lookup', () => {
     expect((await recording)?.snapshots.at(-1)).toEqual({ month: '2026-12', net: 252_001_000 })
     expect(google.written()).toEqual(['assets', 'snapshots'])
     expect(google.lock()).toBeUndefined()
+  })
+})
+
+describe('the apartment link column', () => {
+  const trade = { sgg: '11110', dong: '예시동', apt: '예시단지', area: 84 }
+  const flat: Asset = { id: 'asset-flat', ownerId: NEW.ownerId, category: 'realestate', name: '예시 집', kind: '아파트', memo: '', amount: 1, trade }
+
+  it('gains its header with the first link and loses it with the last', async () => {
+    const { google, repo } = setup()
+    await repo.apply({ type: 'saveAsset', asset: flat })
+    expect(google.rows('assets')[0]![16]).toBe('trade')
+    const { trade: _, ...plain } = flat as AmountAsset
+    await repo.apply({ type: 'saveAsset', asset: plain as Asset })
+    expect(google.rows('assets').every((r) => (r[16] ?? '') === '')).toBe(true)
+    expect(findSheetIssues(google.sheet)).toEqual([])
   })
 })

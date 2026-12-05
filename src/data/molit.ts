@@ -11,6 +11,8 @@ const MAX_PAGES = 20
 const PARALLEL = 4
 const PREFIX = 'fund.trade.'
 const MAX_KEPT = 40
+/** 보관본 전체의 글자 수. 아이폰의 저장 공간(약 250만 자)에서 앱의 다른 저장이 쓸 자리를 남긴다. */
+const MAX_CHARS = 1_000_000
 const HOUR = 3_600_000
 /** 신고와 해제가 늦게 올라오는 최근 달은 자주 다시 읽는다. */
 const FRESH_RECENT = 12 * HOUR
@@ -46,6 +48,10 @@ const keptNames = () => Object.keys(localStorage).filter((k) => k.startsWith(PRE
 /** 어느 지역을 봤는지 남지 않게 보관본을 모두 지운다. */
 export function clearTrades(): void {
   epoch += 1
+  clearKept()
+}
+
+function clearKept() {
   try {
     keptNames().forEach((k) => localStorage.removeItem(k))
   } catch {
@@ -53,28 +59,61 @@ export function clearTrades(): void {
   }
 }
 
+const DIRECT = 1
+const CANCELLED = 2
+
+/** 자리를 덜 차지하게 거래를 값의 배열로 담는다. */
+const pack = ({ at, deals }: Kept) =>
+  JSON.stringify({
+    at,
+    rows: deals.map((d) => [d.dong, d.apt, d.area, d.floor, d.price, d.date, (d.direct ? DIRECT : 0) | (d.cancelled ? CANCELLED : 0)]),
+  })
+
+type Packed = [string, string, number, number | null, number, string, number]
+
 function read(name: string): Kept | null {
   try {
-    const value = JSON.parse(localStorage.getItem(name) ?? 'null') as Partial<Kept> | null
-    return value && typeof value.at === 'number' && Array.isArray(value.deals) ? (value as Kept) : null
+    const value = JSON.parse(localStorage.getItem(name) ?? 'null') as { at?: unknown; rows?: unknown } | null
+    if (!value || typeof value.at !== 'number' || !Array.isArray(value.rows)) return null
+    const deals = (value.rows as Packed[]).map(([dong, apt, area, floor, price, date, flags]) => ({
+      dong,
+      apt,
+      area,
+      floor,
+      price,
+      date,
+      direct: (flags & DIRECT) !== 0,
+      cancelled: (flags & CANCELLED) !== 0,
+    }))
+    return { at: value.at, deals }
   } catch {
     return null
   }
 }
 
-/** 많이 쌓이면 오래된 것부터 지워 앱의 다른 저장 공간을 남긴다. */
+/** 새 보관본의 자리를 먼저 만들고 쓴다. 많이 쌓이면 오래된 것부터 지워 앱의 다른 저장 공간을 남긴다. */
 function keep(name: string, value: Kept) {
   try {
-    localStorage.setItem(name, JSON.stringify(value))
-    const names = keptNames()
-    if (names.length <= MAX_KEPT) return
-    names
-      .map((k) => [k, read(k)?.at ?? 0] as const)
-      .sort((a, b) => a[1] - b[1])
-      .slice(0, names.length - MAX_KEPT)
-      .forEach(([k]) => localStorage.removeItem(k))
+    const text = pack(value)
+    localStorage.removeItem(name)
+    const others = keptNames()
+      .map((k) => {
+        const stored = localStorage.getItem(k) ?? ''
+        return { k, size: k.length + stored.length, at: Number(/^\{"at":(\d+)/.exec(stored)?.[1] ?? 0) }
+      })
+      .sort((a, b) => a.at - b.at)
+    let total = name.length + text.length + others.reduce((sum, o) => sum + o.size, 0)
+    let count = others.length + 1
+    for (const o of others) {
+      if (total <= MAX_CHARS && count <= MAX_KEPT) break
+      localStorage.removeItem(o.k)
+      total -= o.size
+      count -= 1
+    }
+    if (total <= MAX_CHARS) localStorage.setItem(name, text)
   } catch {
-    // 보관은 호출을 줄이는 기능이다.
+    // 저장 공간이 찼으면 보관본을 모두 내놓아 로그인과 화면 보관, 앱 잠금이 쓸 수 있게 한다.
+    clearKept()
   }
 }
 

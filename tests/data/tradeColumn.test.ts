@@ -29,6 +29,14 @@ describe('trade column', () => {
     expect(findSheetIssues(rows)).toEqual([])
   })
 
+  it('leaves the header blank until an apartment is linked, so an older app can still save', () => {
+    const rows = toRows(DEMO)
+    expect(rows.assets[0]).toHaveLength(17)
+    expect(rows.assets[0]!.slice(-2)).toEqual(['region', ''])
+    expect(rows.assets.every((r) => r.length === 17 && (r[16] ?? '') === '')).toBe(true)
+    expect(findSheetIssues(rows)).toEqual([])
+  })
+
   it.each([15, 16])('reads a sheet that has %i asset columns', (width) => {
     const rows = cut(toRows(DEMO), width)
     expect(findSheetIssues(rows)).toEqual([])

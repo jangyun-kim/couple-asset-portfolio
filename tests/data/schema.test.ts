@@ -434,7 +434,7 @@ describe('optional email and region columns', () => {
     const rows = toRows(filled)
     expect(rows.owners[0]).toEqual(['id', 'name', 'email'])
     expect(rows.assets[0]).toHaveLength(17)
-    expect(rows.assets[0]!.slice(-2)).toEqual(['region', 'trade'])
+    expect(rows.assets[0]!.slice(-2)).toEqual(['region', ''])
   })
 
   it('restores email and region, and adds neither when empty', () => {

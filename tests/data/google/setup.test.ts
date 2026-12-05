@@ -38,7 +38,9 @@ describe('createPortfolioSheet', () => {
     expect(google.calls).toHaveLength(1)
     expect(google.calls[0]!.authorization).toBe(`Bearer ${TOKEN}`)
     const headers = toRows(DEMO)
-    for (const tab of TABS) expect(google.rows(tab)[0]).toEqual(headers[tab][0])
+    // 빈 머리글 칸(아직 쓰지 않는 trade 열)은 시트에서 빈 칸이다.
+    const filled = (row: unknown[] = []) => row.filter((cell) => (cell ?? '') !== '')
+    for (const tab of TABS) expect(filled(google.rows(tab)[0])).toEqual(filled(headers[tab][0]))
   })
 
   it('makes a sheet the repository reads cleanly, with initial owners and the exchange rate formula', async () => {
