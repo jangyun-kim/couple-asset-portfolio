@@ -433,8 +433,8 @@ describe('optional email and region columns', () => {
   it('writes them as the last column of their tabs', () => {
     const rows = toRows(filled)
     expect(rows.owners[0]).toEqual(['id', 'name', 'email'])
-    expect(rows.assets[0]).toHaveLength(16)
-    expect(rows.assets[0]!.at(-1)).toBe('region')
+    expect(rows.assets[0]).toHaveLength(17)
+    expect(rows.assets[0]!.slice(-2)).toEqual(['region', 'trade'])
   })
 
   it('restores email and region, and adds neither when empty', () => {

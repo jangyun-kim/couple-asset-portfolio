@@ -38,6 +38,21 @@ interface Kept {
   deals: Deal[]
 }
 
+/** 지울 때마다 늘어난다. 지우기 전에 시작한 조회의 답은 보관하지 않는다. */
+let epoch = 0
+
+const keptNames = () => Object.keys(localStorage).filter((k) => k.startsWith(PREFIX))
+
+/** 어느 지역을 봤는지 남지 않게 보관본을 모두 지운다. */
+export function clearTrades(): void {
+  epoch += 1
+  try {
+    keptNames().forEach((k) => localStorage.removeItem(k))
+  } catch {
+    // 저장소를 쓸 수 없으면 지울 것도 없다.
+  }
+}
+
 function read(name: string): Kept | null {
   try {
     const value = JSON.parse(localStorage.getItem(name) ?? 'null') as Partial<Kept> | null
@@ -51,7 +66,7 @@ function read(name: string): Kept | null {
 function keep(name: string, value: Kept) {
   try {
     localStorage.setItem(name, JSON.stringify(value))
-    const names = Object.keys(localStorage).filter((k) => k.startsWith(PREFIX))
+    const names = keptNames()
     if (names.length <= MAX_KEPT) return
     names
       .map((k) => [k, read(k)?.at ?? 0] as const)
@@ -143,10 +158,11 @@ export function createTradeSource({
     if (kept && age >= 0 && age < fresh) return Promise.resolve(kept)
     let job = pending.get(name)
     if (!job) {
+      const since = epoch
       job = download(sgg, month)
         .then((deals) => {
           const value = { at: now(), deals }
-          keep(name, value)
+          if (since === epoch) keep(name, value)
           return value
         })
         .catch((error: unknown) => {

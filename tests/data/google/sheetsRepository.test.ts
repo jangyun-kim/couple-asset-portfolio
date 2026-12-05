@@ -623,7 +623,7 @@ describe('a sheet made before the email and region columns', () => {
     const { google, repo } = oldSheet()
     await repo.apply({ type: 'saveAsset', asset: { ...NEW, region: '서울' } })
     expect(google.written()).toEqual(['assets'])
-    expect(google.rows('assets')[0]!.at(-1)).toBe('region')
+    expect(google.rows('assets')[0]!.slice(-2)).toEqual(['region', 'trade'])
     expect((await repo.load()).assets.at(-1)).toMatchObject({ id: 'asset-new', region: '서울' })
     expect(findSheetIssues(google.sheet)).toEqual([])
   })
@@ -634,12 +634,12 @@ describe('a sheet made before the email and region columns', () => {
     const before = google.rows('assets').map((r) => r.slice(0, 15))
     await repo.apply({ type: 'saveAsset', asset: { ...NEW, region: '서울' } })
     const assetsId = google.grid('assets')!.sheetId
-    expect(lastCommit(google)[0]).toEqual({ appendDimension: { sheetId: assetsId, dimension: 'COLUMNS', length: 1 } })
-    expect(google.grid('assets')!.columnCount).toBe(16)
+    expect(lastCommit(google)[0]).toEqual({ appendDimension: { sheetId: assetsId, dimension: 'COLUMNS', length: 2 } })
+    expect(google.grid('assets')!.columnCount).toBe(17)
     const after = google.rows('assets')
-    expect(after[0]).toEqual([...(before[0] as string[]), 'region'])
+    expect(after[0]).toEqual([...(before[0] as string[]), 'region', 'trade'])
     before.slice(1).forEach((row, i) => expect(after[i + 1]!.slice(0, row.length)).toEqual(row))
-    expect(after.at(-1)!.at(-1)).toBe('서울')
+    expect(after.at(-1)![15]).toBe('서울')
   })
 
   it('does not overwrite values under the blank header', async () => {

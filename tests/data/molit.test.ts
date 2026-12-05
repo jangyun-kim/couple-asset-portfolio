@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { createTradeSource, TradeError } from '../../src/data/molit'
+import { clearTrades, createTradeSource, TradeError } from '../../src/data/molit'
 import { fakeMolit, item } from './fakeMolit'
 
 const KEY = 'test-key+/='
@@ -103,5 +103,17 @@ describe('trade source', () => {
     const molit = fakeMolit({ '202611': [item({})] })
     expect((await source(molit).months('11110', ['202611'], '202612')).deals).toHaveLength(1)
     vi.restoreAllMocks()
+  })
+})
+
+describe('forgetting trades', () => {
+  it('removes what was kept, and a late answer is not kept again', async () => {
+    const molit = fakeMolit({ '202611': [item({})], '202610': [item({})] })
+    const trades = source(molit)
+    await trades.months('11110', ['202611'], '202612')
+    const late = trades.months('11110', ['202610'], '202612')
+    clearTrades()
+    await late
+    expect(Object.keys(localStorage).filter((k) => k.startsWith('fund.trade.'))).toEqual([])
   })
 })

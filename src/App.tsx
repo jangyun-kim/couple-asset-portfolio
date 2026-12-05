@@ -15,6 +15,7 @@ import {
   type FoundSheet,
 } from './data/google/setup'
 import { createSheetsRepository } from './data/google/sheetsRepository'
+import { clearTrades, createTradeSource } from './data/molit'
 import type { Repository } from './data/repository'
 import { RuleError } from './domain/mutations'
 import { FormHost } from './forms/FormHost'
@@ -32,6 +33,7 @@ import { ChooseSheet, StartChoice, SwitchSheet, Welcome } from './screens/Welcom
 import type { Account } from './state/account'
 import { useOpenForm } from './state/forms'
 import { routeKey, StoreProvider, useStore, type Route } from './state/store'
+import { TradeContext } from './state/trade'
 import { ProgressBar } from './ui/ProgressBar'
 import { ScrollIndicator } from './ui/ScrollIndicator'
 import { TabBar } from './ui/TabBar'
@@ -128,6 +130,8 @@ type Session =
 export interface Env {
   clientId?: string
   apiKey?: string
+  /** 국토교통부 실거래가 인증키 */
+  molitKey?: string
   tokens?: TokenProvider
   fetchFn?: typeof fetch
   picker?: SheetPicker
@@ -136,7 +140,9 @@ export interface Env {
 function createServices(env: Env) {
   const clientId = env.clientId ?? (import.meta.env.VITE_GOOGLE_CLIENT_ID as string | undefined) ?? ''
   const apiKey = env.apiKey ?? (import.meta.env.VITE_GOOGLE_API_KEY as string | undefined) ?? ''
+  const molitKey = env.molitKey ?? (import.meta.env.VITE_MOLIT_KEY as string | undefined) ?? ''
   return {
+    trades: createTradeSource({ key: molitKey, fetchFn: env.fetchFn }),
     configured: clientId !== '',
     // 만들면 로그인 스크립트를 불러오기 시작한다.
     tokens: env.tokens ?? createTokenProvider({ clientId }),
@@ -224,6 +230,7 @@ export default function App({ today, env = {} }: { today?: string; env?: Env }) 
   const logout = useCallback(() => {
     tokens.signOut()
     cache.clear()
+    clearTrades()
     connection.clear()
     setAddress(null)
     setSession({ kind: 'welcome' })
@@ -362,7 +369,9 @@ export default function App({ today, env = {} }: { today?: string; env?: Env }) 
 
   return (
     <ToastProvider>
-      <LockGate onReset={logout}>{view()}</LockGate>
+      <TradeContext.Provider value={services.trades}>
+        <LockGate onReset={logout}>{view()}</LockGate>
+      </TradeContext.Provider>
       <ScrollIndicator />
     </ToastProvider>
   )

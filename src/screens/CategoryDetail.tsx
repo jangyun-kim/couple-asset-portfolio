@@ -1,14 +1,16 @@
-import { useState } from 'react'
+import { Fragment, useState } from 'react'
 import { jeonseComposition, metrics } from '../domain/metrics'
 import { realEstateUrl } from '../domain/realestate'
 import type { AmountAsset, Asset, Category, StockAsset } from '../domain/types'
 import { displayName, inScope, positive, returnRate, stockSummary, summarize, unitPrice, valueOf } from '../domain/valuation'
 import { useStore } from '../state/store'
+import { useTrades } from '../state/trade'
 import { Donut, type DonutSegment } from '../ui/Donut'
 import { List, Row, RowIcon } from '../ui/List'
 import { Segmented } from '../ui/Segmented'
 import { decimal, META, percent, type Kind } from './meta'
 import { BackNav, ItemSwipe, OwnerBar, Rate, tone, TopItems, UnpricedNotice, useDescribe, useEdit } from './parts'
+import { TradeCard } from './TradeCard'
 
 export function CategoryDetail({ category }: { category: Kind }) {
   return (
@@ -65,6 +67,7 @@ function Amounts({ category }: { category: Exclude<Category, 'stock'> }) {
   const { data, scope, money } = useStore()
   const describe = useDescribe()
   const edit = useEdit()
+  const trades = useTrades()
   const items = inScope(data.assets, scope).filter((a): a is AmountAsset => a.category === category)
   const total = items.reduce((sum, a) => sum + (valueOf(a, data) ?? 0), 0)
   const { color, icon } = META[category]
@@ -98,15 +101,12 @@ function Amounts({ category }: { category: Exclude<Category, 'stock'> }) {
       {category === 'jeonse' && items.length > 0 && <Composition items={items} />}
       {category === 'realestate' &&
         items.map((a) => (
-          <a
-            key={a.id}
-            className="del"
-            target="_blank"
-            rel="noopener noreferrer"
-            href={realEstateUrl(a)}
-          >
-            {displayName(a, data)} 시세 검색 ›
-          </a>
+          <Fragment key={a.id}>
+            {trades && a.trade && a.kind === '아파트' && <TradeCard source={trades} link={a.trade} />}
+            <a className="del" target="_blank" rel="noopener noreferrer" href={realEstateUrl(a)}>
+              {displayName(a, data)} 시세 검색 ›
+            </a>
+          </Fragment>
         ))}
     </>
   )

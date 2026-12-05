@@ -78,8 +78,9 @@ Google의 확인(verification)을 받지 않은 앱은 로그인할 때 "Google�
    | `GOOGLE_CLIENT_ID` | 4번의 클라이언트 ID |
    | `GOOGLE_API_KEY` | 5번의 API 키 |
 
-3. **Settings → Pages → Build and deployment → Source**를 **GitHub Actions**로 선택합니다.
-4. `main` 브랜치에 push하면 자동으로 배포됩니다. 값을 나중에 넣었다면 다시 배포해야 반영됩니다. **Actions** 탭에서 마지막 배포를 열고 **Re-run all jobs**를 누릅니다.
+3. (선택) 아파트 실거래가를 보려면 [공공데이터포털](https://www.data.go.kr/data/15126469/openapi.do)에서 **국토교통부 아파트 매매 실거래가 자료**를 활용신청하고, **Secrets** 탭의 **New repository secret**으로 `MOLIT_KEY`에 일반 인증키(Decoding)를 넣습니다. 넣지 않으면 실거래가 기능만 빠집니다. 이 키도 배포된 웹 페이지에 포함되어 누구나 볼 수 있습니다. 누가 가져다 써서 하루 한도가 계속 소진되면 포털에서 재발급해 바꿉니다.
+4. **Settings → Pages → Build and deployment → Source**를 **GitHub Actions**로 선택합니다.
+5. `main` 브랜치에 push하면 자동으로 배포됩니다. 값을 나중에 넣었다면 다시 배포해야 반영됩니다. **Actions** 탭에서 마지막 배포를 열고 **Re-run all jobs**를 누릅니다.
 
 ## 7. 앱 게시(프로덕션)
 
@@ -114,6 +115,7 @@ Google의 확인(verification)을 받지 않은 앱은 로그인할 때 "Google�
    ```
    VITE_GOOGLE_CLIENT_ID=
    VITE_GOOGLE_API_KEY=
+   VITE_MOLIT_KEY=
    ```
 
 4. `npm run dev`를 실행하고 `http://localhost:5173/` 를 엽니다.

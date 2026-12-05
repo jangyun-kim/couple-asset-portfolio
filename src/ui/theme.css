@@ -184,6 +184,9 @@ h2.hd { line-height: 1.35; }
 .found { border-bottom: 1px solid var(--sep); }
 .found.none { margin: 0; padding: 10px 16px; }
 .card > .between { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 4px 10px; }
+.card.trade > h2 { margin: 0 0 8px; font-size: 16px; overflow-wrap: anywhere; }
+.card.trade > p { margin: 0 0 8px; }
+.card.trade > .between { margin-top: 6px; }
 .pr.compose { background: var(--up); }
 .pr.compose i { background: #34c759; }
 .r.namerow { padding: 0; }

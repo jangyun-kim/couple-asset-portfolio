@@ -5,11 +5,13 @@ import { KINDS } from '../domain/types'
 import { displayName } from '../domain/valuation'
 import { META, type Kind } from '../screens/meta'
 import { errorMessage, useStore } from '../state/store'
+import { useTrades } from '../state/trade'
 import { Dropdown } from '../ui/Dropdown'
 import { Field, type FieldProps } from '../ui/Field'
 import { Sheet } from '../ui/Sheet'
 import { useToast } from '../ui/Toast'
 import { QuoteCheck, TickerSearch } from './TickerSearch'
+import { TradePicker } from './TradePicker'
 import {
   kindOfMarket,
   marketOf,
@@ -19,6 +21,7 @@ import {
   type AssetDraft,
   type DraftErrors,
   type FormKind,
+  type TextField,
 } from './validate'
 
 const KIND_OPTIONS = (Object.keys(META) as Kind[]).map((kind) => [kind, META[kind].label] as const)
@@ -56,9 +59,11 @@ export function AssetForm({ initial, editing, onClose }: AssetFormProps) {
   const market = marketOf(draft.kind)
   const overseas = market === 'OVERSEAS'
   const currency = overseas ? '$' : '원'
-  const dirty = (Object.keys(initial) as (keyof AssetDraft)[]).some((key) => draft[key] !== initial[key])
+  const dirty = draft.trade !== initial.trade || (Object.keys(initial) as (keyof AssetDraft)[]).some((key) => draft[key] !== initial[key])
 
-  const set = (key: keyof AssetDraft) => (value: string) => {
+  const trades = useTrades()
+
+  const set = (key: TextField) => (value: string) => {
     change((d) => (key === 'ticker' ? withTicker(d, value) : { ...d, [key]: value }))
     setErrors(({ [key]: _, ...rest }) => rest)
   }
@@ -102,7 +107,7 @@ export function AssetForm({ initial, editing, onClose }: AssetFormProps) {
     }
   }
 
-  const field = (key: keyof AssetDraft, label: string, type: FieldProps['type'] = 'text') => (
+  const field = (key: TextField, label: string, type: FieldProps['type'] = 'text') => (
     <Field label={label} type={type} value={draft[key]} onChange={set(key)} error={errors[key]} />
   )
 
@@ -167,6 +172,9 @@ export function AssetForm({ initial, editing, onClose }: AssetFormProps) {
         {field('memo', '메모(선택)')}
       </div>
       {(errors.ownerId || errors.kind) && <p className="mu up">{errors.ownerId ?? errors.kind}</p>}
+      {category === 'realestate' && draft.kind === '아파트' && trades && (
+        <TradePicker source={trades} value={draft.trade} onChange={(trade) => change((d) => ({ ...d, trade }))} />
+      )}
       {stock && (
         <>
           {lookupQuote && market && (draft.ticker !== initial.ticker || draft.kind !== initial.kind) && (

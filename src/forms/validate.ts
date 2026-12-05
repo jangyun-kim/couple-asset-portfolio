@@ -2,6 +2,7 @@ import { normalizeTicker } from '../data/google/schema'
 import { cleanTickerInput } from '../data/tickers'
 import { monthNumber, monthNumberOfDate } from '../domain/events'
 import { parseAmount } from '../domain/format'
+import type { TradeLink } from '../domain/trade'
 import {
   KINDS,
   type Asset,
@@ -26,6 +27,8 @@ export interface AssetDraft {
   name: string
   /** 부동산의 지역 */
   region: string
+  /** 실거래가를 볼 단지. 아파트가 아니면 저장하지 않는다. */
+  trade?: TradeLink
   memo: string
   ticker: string
   quantity: string
@@ -44,7 +47,10 @@ export interface AssetDraft {
   assetId: string
 }
 
-export type DraftErrors = Partial<Record<keyof AssetDraft, string>>
+/** 글로 입력받는 칸 */
+export type TextField = Exclude<keyof AssetDraft, 'trade'>
+
+export type DraftErrors = Partial<Record<TextField, string>>
 
 export type Validation = { ok: true; asset: Asset | Loan } | { ok: false; errors: DraftErrors }
 
@@ -124,6 +130,7 @@ export function draftOf(item: Asset | Loan): AssetDraft {
     memo: item.memo,
     maturity: item.maturity ?? '',
     region: 'category' in item ? (item.region ?? '') : '',
+    ...('category' in item && item.trade ? { trade: item.trade } : {}),
   })
   if ('balance' in item) {
     return { ...base('loan'), amount: toMan(item.balance), rate: toInput(item.rate), assetId: item.assetId ?? '' }
@@ -150,7 +157,7 @@ const POSITIVE = '0보다 큰 숫자를 입력해 주세요'
 export function validateAsset(draft: AssetDraft): Validation {
   const errors: DraftErrors = {}
 
-  const read = (field: keyof AssetDraft, unit: 1 | typeof MAN, positive: boolean): number => {
+  const read = (field: TextField, unit: 1 | typeof MAN, positive: boolean): number => {
     const parsed = parseAmount(draft[field], unit)
     // 만원의 소수 입력은 원 단위로 맞춘다.
     const value = parsed === null || unit === 1 ? parsed : Math.round(parsed)
@@ -205,7 +212,8 @@ export function validateAsset(draft: AssetDraft): Validation {
   }
 
   const amount = read('amount', MAN, false)
-  return done({ ...base, ...placed, category: draft.category, amount, ...optional('principal', MAN), ...optional('rate', 1) })
+  const linked = draft.category === 'realestate' && draft.kind === '아파트' && draft.trade ? { trade: draft.trade } : {}
+  return done({ ...base, ...placed, ...linked, category: draft.category, amount, ...optional('principal', MAN), ...optional('rate', 1) })
 }
 
 /** 일정 입력 창의 값 */

@@ -41,6 +41,14 @@ export const AVERAGE_MONTHS = 3
 
 export const areaKey = (area: number) => Math.floor(area)
 
+/** 저장했던 값이 연결의 모양이면 그 연결, 아니면 undefined. */
+export function tradeLink(v: unknown): TradeLink | undefined {
+  const x = v as Partial<TradeLink> | null | undefined
+  if (!x || typeof x.sgg !== 'string' || !/^\d{5}$/.test(x.sgg) || typeof x.dong !== 'string') return undefined
+  if (typeof x.apt !== 'string' || !x.apt.trim() || typeof x.area !== 'number' || !Number.isInteger(x.area) || x.area <= 0) return undefined
+  return { sgg: x.sgg, dong: x.dong, apt: x.apt, area: x.area }
+}
+
 const pad = (n: number) => String(n).padStart(2, '0')
 
 /** 오늘의 달부터 거슬러 count개의 YYYYMM */

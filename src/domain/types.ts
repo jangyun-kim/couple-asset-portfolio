@@ -1,3 +1,5 @@
+import type { TradeLink } from './trade'
+
 export type Category = 'stock' | 'invest' | 'savings' | 'pension' | 'jeonse' | 'realestate' | 'cash' | 'etc'
 export type Market = 'KOSPI' | 'KOSDAQ' | 'OVERSEAS'
 /** 'all' 또는 명의 id */
@@ -19,6 +21,8 @@ export interface BaseAsset {
   maturity?: string
   /** 부동산의 지역 */
   region?: string
+  /** 실거래가를 볼 아파트 단지와 면적 */
+  trade?: TradeLink
 }
 
 export interface StockAsset extends BaseAsset {

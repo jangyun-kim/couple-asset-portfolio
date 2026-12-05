@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import index from '../../index.html?raw'
 import privacy from '../../public/privacy.html?raw'
+import workflow from '../../.github/workflows/deploy.yml?raw'
 import config from '../../vite.config.ts?raw'
 
 describe('static files', () => {
@@ -35,5 +36,13 @@ describe('privacy page and invites', () => {
 
   it('says that the account email is stored in the sheet', () => {
     expect(privacy).toContain('접속한 사람을 구분하려고 Google 계정 이메일을 사용자의 시트에 저장합니다.')
+  })
+})
+
+describe('apartment trades', () => {
+  it('are explained on the privacy page and built with a key kept outside the repository', () => {
+    expect(privacy).toContain('국토교통부')
+    expect(privacy).toContain('시·군·구 코드와 조회하는 계약 월')
+    expect(workflow).toContain('VITE_MOLIT_KEY: ${{ secrets.MOLIT_KEY }}')
   })
 })
